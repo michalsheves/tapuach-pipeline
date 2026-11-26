@@ -1044,13 +1044,31 @@ wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 # to the real tiered total (excluding any donation); the donation itself is auto-logged on the Transactions tab
 # once the family has any Winter Camp payment -- see the donation auto-detection block after the Transactions
 # loop, same mechanism as seminar_family_donation.
+# _winter_camp_row_key -- added Nov 26, 2026, per Michal: a real automated run found a Winter Camp
+# registration row (Lihi Shuster) with ALL THREE email columns blank (Parent 1 Email, Email, Parent 2 Email)
+# -- a real payment from "Tal Shuster" (her mother) then had nothing to match against at all, because every
+# dict below (this one, winter_camp_family_fee, AND the Emergency Contact name-fallback two sections down)
+# used to require a non-empty email before registering ANYTHING for a row, so a no-email family silently
+# dropped out of every lookup -- even the Emergency Contact fallback that exists for exactly this situation
+# (it found "tal shuster" as the Emergency Contact on file, matching the payer's name, but could never surface
+# it since `if fam_email and ec_nm` skipped the row entirely when fam_email was ""). This gives every row a
+# non-empty key to register under: a real email when one exists (unchanged), or else a placeholder scoped to
+# that one participant's own name -- not shared across siblings, since there's no real identifier left to
+# group them by once every email column is blank. Also now falls back to Parent 2 Email before the
+# placeholder (previously only part of this file's indexing honored Parent 2 Email; the fee-total side did
+# not, a separate latent mismatch fixed here too).
+def _winter_camp_row_key(wrow):
+    return (wrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+            or wrow.get("Email", "").strip().lower().replace("\\_", "_")
+            or wrow.get("Parent 2 Email", "").strip().lower().replace("\\_", "_")
+            or f"no-email:winter-camp:{wrow.get('Participant Name', '').strip().lower()}")
+
 email_to_winter_camp_kids = defaultdict(list)
 _winter_camp_family_fee_sum = defaultdict(float)
 _winter_camp_family_raw_sum = defaultdict(float)
 _winter_camp_family_donation_sum = defaultdict(float)
 for wrow in winter_camp_roster_rows:
-    _key = (wrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
-            or wrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    _key = _winter_camp_row_key(wrow)
     _wc_grade = wrow.get("Grade This Year", "")
     _wc_fee = _winter_camp_fee_for_grade(_wc_grade) or 0.0  # unrecognized grade contributes $0 rather than crashing --
                                                               # shouldn't happen given registration is 3rd-12th only
@@ -1064,29 +1082,31 @@ for wrow in winter_camp_roster_rows:
     # Email/"Email" were indexed here, so a family paying from Parent 2's own email/name had to fall back to
     # the Emergency Contact name-match below, which only saves the day when the payer's name happens to match
     # the Emergency Contact on file (it did for the Sharon Peled/Zeevi case seen today, but can't be relied on).
-    for _e_raw in (wrow.get("Parent 1 Email", ""), wrow.get("Email", ""), wrow.get("Parent 2 Email", "")):
-        _e = _e_raw.strip().lower().replace("\\_", "_")
-        if _e:
-            email_to_winter_camp_kids[_e].append(wrow["Participant Name"] + " (" + _wc_grade + ")")
-    if _key:
-        _winter_camp_family_fee_sum[_key] += _wc_fee
-        _winter_camp_family_raw_sum[_key] += _wc_raw
-        _winter_camp_family_donation_sum[_key] += _wc_donation
+    # When NONE of the three real columns are filled in, indexes under the same placeholder _key instead (see
+    # _winter_camp_row_key above), so this family isn't invisible to the lookup entirely.
+    _wc_real_emails = [_e_raw.strip().lower().replace("\\_", "_")
+                        for _e_raw in (wrow.get("Parent 1 Email", ""), wrow.get("Email", ""), wrow.get("Parent 2 Email", ""))
+                        if _e_raw.strip()]
+    for _e in (_wc_real_emails or [_key]):
+        email_to_winter_camp_kids[_e].append(wrow["Participant Name"] + " (" + _wc_grade + ")")
+    _winter_camp_family_fee_sum[_key] += _wc_fee
+    _winter_camp_family_raw_sum[_key] += _wc_raw
+    _winter_camp_family_donation_sum[_key] += _wc_donation
 
 winter_camp_family_fee = {}
 winter_camp_family_donation = {}  # email -> (donation_amt, base_total, raw_total) for embedded-donation families
 for wrow in winter_camp_roster_rows:
-    _key = (wrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
-            or wrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    _key = _winter_camp_row_key(wrow)
     _total = _winter_camp_family_fee_sum.get(_key, 0.0)
     _donation_total = _winter_camp_family_donation_sum.get(_key, 0.0)
     _raw_total = _winter_camp_family_raw_sum.get(_key, 0.0)
-    for _e_raw in (wrow.get("Parent 1 Email", ""), wrow.get("Email", ""), wrow.get("Parent 2 Email", "")):
-        _e = _e_raw.strip().lower().replace("\\_", "_")
-        if _e:
-            winter_camp_family_fee[_e] = _total
-            if _donation_total:
-                winter_camp_family_donation[_e] = (_donation_total, _total, _raw_total)
+    _wc_real_emails = [_e_raw.strip().lower().replace("\\_", "_")
+                        for _e_raw in (wrow.get("Parent 1 Email", ""), wrow.get("Email", ""), wrow.get("Parent 2 Email", ""))
+                        if _e_raw.strip()]
+    for _e in (_wc_real_emails or [_key]):
+        winter_camp_family_fee[_e] = _total
+        if _donation_total:
+            winter_camp_family_donation[_e] = (_donation_total, _total, _raw_total)
 
 # =========================================================================
 # SHEET 3f: Shachbag Camp Roster (snapshot) -- added Nov 18, 2026, per Michal: a brand-new camp, "Tapuach -
@@ -1227,6 +1247,15 @@ KNOWN_PAYER_NAME_ALIASES = {
     "shay zurim": "shai zurim",
     "shani vahniah": "shani vahnish",
     "matan golan": "reut golan",
+    # Added Nov 26, 2026, per Michal's automated run flagging a withdrawal row that didn't resolve to a family:
+    # Romm Kritzman's mother paid as "Morielle Lotan" on Authorize.net (txn 81822331759, Sep 26, credited back
+    # txn 121946555504, Nov 25) but is logged on the Withdrawals helper sheet as "Morielle I Lotan" (with a
+    # middle initial) -- same exact bug class as the Vahnish/Golan cases above (billing name vs. Withdrawals-
+    # sheet name mismatch), just a middle-initial variant instead of a surname/co-parent one. Without this, both
+    # her Annual transactions show "No roster match found" (the withdrawn_name_signup safety net never matches,
+    # same middle-initial mismatch) instead of the expected "withdrew from this signup" note, AND her Withdrawals
+    # tab row shows "No matching parent name found" instead of resolving.
+    "morielle lotan": "morielle i lotan",
 }
 
 # Participant (child) name -> family email. Used ONLY to match Venmo-paid signups (see the Venmo block below) --
@@ -1635,6 +1664,20 @@ for rr in roster_rows:
     if _cn:
         _annual_child_parent_names.setdefault(
             _cn, (rr["Parent 1 Contact Name"].strip(), rr["Parent 2 Contact Name"].strip()))
+
+# _annual_child_parent_emails -- added Nov 26, 2026, per Michal, parallel to _annual_child_parent_names above.
+# Annual Roster "Contact Name" (lowercased) -> set of every parent email on file for that child (Parent 1
+# Email, Parent 2 Email, and the child's own "Email" column). Used below as a new EMAIL-based cross-check
+# fallback for Shachbag Camp matching, alongside the existing NAME-based ones.
+_annual_child_parent_emails = defaultdict(set)
+for rr in roster_rows:
+    _cn = rr["Contact Name"].strip().lower()
+    if not _cn:
+        continue
+    for _ecol in ("Parent 1 Email", "Parent 2 Email", "Email"):
+        _e = rr[_ecol].strip().lower()
+        if _e:
+            _annual_child_parent_emails[_cn].add(_e)
 for yrow in yomtzofe_roster_rows:
     fam_email = (yrow["Parent 1 Email"].strip().lower().replace("\\_", "_")
                  or yrow["Email"].strip().lower().replace("\\_", "_"))
@@ -1703,12 +1746,15 @@ for ec_nm, _fams in _tetcamp_ec_families.items():
 # name_to_seminar_family_key does for Seminar. Before this, a Parent-2-paying family could only be resolved via
 # the Emergency Contact fallback in pass 2, which only works when the payer's name happens to also be the
 # Emergency Contact on file.
+# Both passes below now key off _winter_camp_row_key(wrow) (added Nov 26, 2026, per Michal) instead of
+# recomputing fam_email from just Parent 1 Email/Email and skipping rows where that's blank -- see the
+# function's own comment above. That skip was exactly why the Tal Shuster/"Lihi Shuster" case (no email at
+# all on file) never got an Emergency Contact fallback entry even though "tal shuster" was sitting right
+# there as her EC name, matching the payer's name on the real transaction: `if fam_email and ec_nm` silently
+# dropped the whole row before ec_nm was ever checked.
 name_to_winter_camp_family_key = {}
 for wrow in winter_camp_roster_rows:
-    fam_email = (wrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
-                 or wrow.get("Email", "").strip().lower().replace("\\_", "_"))
-    if not fam_email:
-        continue
+    fam_email = _winter_camp_row_key(wrow)
     nm = wrow.get("Parent 1 Contact Name", "").strip().lower()
     if nm:
         name_to_winter_camp_family_key.setdefault(nm, fam_email)
@@ -1723,11 +1769,10 @@ for wrow in winter_camp_roster_rows:
                 name_to_winter_camp_family_key.setdefault(_p_nm, fam_email)
 _winter_camp_ec_families = defaultdict(set)  # emergency-contact name -> set of distinct family emails it's listed for
 for wrow in winter_camp_roster_rows:
-    fam_email = (wrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
-                 or wrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    fam_email = _winter_camp_row_key(wrow)
     ec_nm = (wrow.get("Emergency Contact - First Name", "").strip() + " "
              + wrow.get("Emergency Contact - Last Name", "").strip()).strip().lower()
-    if fam_email and ec_nm:
+    if ec_nm:
         _winter_camp_ec_families[ec_nm].add(fam_email)
 for ec_nm, _fams in _winter_camp_ec_families.items():
     if len(_fams) == 1:
@@ -1770,6 +1815,34 @@ def dedupe(seq):
         if x not in seen:
             seen.add(x); out.append(x)
     return out
+
+# Email-based Annual-Roster cross-check fallback for Shachbag -- added Nov 26, 2026, per Michal: a real
+# automated run flagged 4 "no roster match" transactions, 3 of them Shachbag (Meital Yitzhak Sasson, Sharon
+# Haberman-Perry, Naomi M. Omesi/"Dayan" on the roster). All 3 had a payer billing NAME that included a
+# surname/variant not recorded ANYWHERE on the Shachbag sheet -- not "Registered by Participant Name", not an
+# Annual-Roster parent name (via _annual_child_parent_names above), not a unique Emergency Contact name -- so
+# every tier of name_to_shachbag_family_key above missed all 3. But every one of them paid from the EXACT
+# email on file as that same child's Parent 1/2 Email (or own "Email") on the Annual Roster -- a signal this
+# code never checked. This adds that email directly into email_to_shachbag_kids/shachbag_family_fee (the
+# PRIMARY email lookup used first in the Transactions-matching loop below, not the name-based alias chain) --
+# it's exactly as reliable as any other roster email match, so it resolves immediately, with no alias_note/
+# review needed, same as a normal Shachbag-sheet-email match.
+for hrow in shachbag_roster_rows:
+    _shachbag_key = hrow.get("Email", "").strip().lower().replace("\\_", "_")
+    if not _shachbag_key:
+        continue
+    _annual_emails = _annual_child_parent_emails.get(hrow["Participant Name"].strip().lower())
+    if not _annual_emails:
+        continue
+    _kids_for_fam = dedupe(email_to_shachbag_kids.get(_shachbag_key, []))
+    _fee_for_fam = shachbag_family_fee.get(_shachbag_key, 0.0)
+    for _annual_e in _annual_emails:
+        if _annual_e == _shachbag_key:
+            continue
+        for _k in _kids_for_fam:
+            if _k not in email_to_shachbag_kids[_annual_e]:
+                email_to_shachbag_kids[_annual_e].append(_k)
+        shachbag_family_fee.setdefault(_annual_e, _fee_for_fam)
 
 # =========================================================================
 # Withdrawals, part 1 -- added Oct 6, 2026, per Michal. She maintains a small helper sheet, "Withdrawals for
@@ -1832,6 +1905,12 @@ txn_notes = {
     "121779727125": ("This looks like a duplicate/double-submitted charge (same amount, same second, as the row above) -- "
                      "see the Aug 19 credit for the same invoice below, which refunds it."),
     "121784618133": "Refund (Credit) of the duplicate Aug 17 charge above -- nets that duplicate back out. Entered as a negative amount.",
+    # Added Nov 26, 2026, per Michal: a double-charge refund, confirmed NOT a withdrawal -- she caught two
+    # $1,030 Shachbag Camp charges made 6 minutes apart on Nov 23, 2026 (txns 81923885971 and 81923894103,
+    # same invoice dac6e2b8de46301ecc0e) and issued this credit on Nov 25 to net one of them back out.
+    "121946552287": ("Refund of a duplicate Shachbag Camp charge -- two $1,030 charges 6 minutes apart on Nov 23, 2026 "
+                      "(txns 81923885971 and 81923894103, same invoice), refunded here to net one back out. Not a "
+                      "withdrawal -- this family did not drop out of Shachbag Camp."),
 }
 txn_notes.update(venmo_notes)  # per-row notes for Venmo signups with an unrecognized event or unmatched participant name
 txn_notes.update(store_order_notes)  # per-row notes for new-storefront orders whose "For:" participant isn't on either roster
@@ -1885,8 +1964,14 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
                 if alias_kids:
                     kids = alias_kids
                     lookup_key = alias_email
+                    # A "no-email:" key is the synthetic placeholder _winter_camp_row_key() hands out for a
+                    # registration with no real email on file at all (added Nov 26, 2026, per Michal) -- it's an
+                    # internal bookkeeping key, not a real roster email, so it shouldn't show up verbatim in a
+                    # note Michal actually reads.
+                    _roster_email_label = ("no email on file for this family" if alias_email.startswith("no-email:")
+                                            else f"roster email {alias_email}")
                     alias_note = (f"Payer email ({email}) doesn't match anything on the roster -- matched by payer "
-                                  f"name to the family on file instead (roster email {alias_email}).")
+                                  f"name to the family on file instead ({_roster_email_label}).")
         resolved_email[txn_id] = lookup_key
         matched = "; ".join(kids)
         # Matching more than one kid isn't flagged as a review item (changed Aug 28, 2026, per Michal): both
@@ -3464,6 +3549,14 @@ for _p in _parsed_withdrawals:
 
 print("withdrawal rows loaded:", len(withdrawal_rows_raw), "| matched to a family:",
       sum(1 for r in withdrawals_tab_rows if r["matched_email"]))
+_unmatched_withdrawals = [r for r in withdrawals_tab_rows if not r["matched_email"]]
+if _unmatched_withdrawals:
+    # Added Nov 26, 2026, per Michal: surface exactly which row(s) didn't resolve right in the build output,
+    # instead of just a count -- she shouldn't have to go hunting through the Withdrawals tab by hand to find
+    # the one row flagged "No matching parent name found" every time this happens.
+    print("  -- unmatched withdrawal row(s), check spelling against the roster/Transactions tab:")
+    for _r in _unmatched_withdrawals:
+        print(f"     {_r['parent_name']!r} / {_r['participant_name']!r} ({_r['signup']})")
 
 # Hand-written overrides for genuine special cases -- everything else defaults to the generic sibling-tier /
 # Seminar Roster pricing computed automatically below, so this only needs to grow when a payment is a real oddity
