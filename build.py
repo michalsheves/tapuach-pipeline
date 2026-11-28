@@ -3645,6 +3645,28 @@ for row in tx_rows:
         expected_map[key] = ((exp, shachbag_note(lookup_email)) if exp else
                               (None, "No matching entry on the Shachbag Camp Roster tab for this email (or name -- see Read Me on why email alone often won't match here) -- please confirm the agreed total ($1,030/participant, flat)."))
 
+# Added Nov 28, 2026, per Michal: every "registered but not yet paid" backfill loop below (one per camp/
+# signup) used to decide a family was unpaid purely by checking whether a transaction's raw payer email (or,
+# for a name-based match, the ONE roster email that match resolved to) was in `seen`. That breaks whenever the
+# same family's kids each have a DIFFERENT email on the roster sheet -- very common on Shachbag Camp, where
+# "Email" is often the CAMPER's own personal address rather than a shared parent email, and it happened on
+# Winter Camp too. A payment correctly matched and shown as "Paid in full"/"In progress" for one sibling, under
+# one email, didn't stop a second, phantom "Not yet paid" row from being generated for the OTHER sibling (or
+# even the same kid under a second email on file) -- because that roster row's own email was never the one
+# recorded in `seen`. Found Nov 28, 2026 after Michal asked why 59 Shachbag Camp families showed as unpaid: every
+# single one already had a real payment on file under a different email than the one on their roster row. Fixed
+# by tracking, per signup, every individual child name+grade string already covered by an actual matched
+# transaction (combos' own "matched" field, which is what's shown on the Signups tab and is the same label
+# format every email_to_*_kids dict uses) -- regardless of which email the payment came in under -- and having
+# each backfill loop below skip a roster row whose child already appears there, in addition to its existing
+# email-based check.
+paid_children_by_signup = defaultdict(set)
+for _combo in combos:
+    for _kid in _combo["matched"].split("; "):
+        _kid = _kid.strip()
+        if _kid:
+            paid_children_by_signup[_combo["signup"]].add(_kid)
+
 # BUILD_DATE is set once at the top of the script (see above) -- reused here for the "how long has this been
 # unpaid" check below.
 
@@ -3671,12 +3693,14 @@ for srow in seminar_roster_rows:
     if not key or key in seen_seminar_family:
         continue
     seen_seminar_family.add(key)
+    kids = dedupe(email_to_seminar_kids.get(key, []))
     # A payment may have come in under EITHER parent's email, not just the canonical key above --
-    # check both before treating this family as unpaid (see the seminar_family_fee note above).
-    if (key, SEMINAR) in seen or (p1 and (p1, SEMINAR) in seen) or (p2 and (p2, SEMINAR) in seen):
+    # check both before treating this family as unpaid (see the seminar_family_fee note above). Also check by
+    # child name (see paid_children_by_signup note above) in case the payment resolved to neither email on file.
+    if ((key, SEMINAR) in seen or (p1 and (p1, SEMINAR) in seen) or (p2 and (p2, SEMINAR) in seen)
+            or (kids and all(k in paid_children_by_signup[SEMINAR] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, SEMINAR))
-    kids = dedupe(email_to_seminar_kids.get(key, []))
     payer_name = srow["Parent 1 Contact Name"] or srow["Parent 2 Contact Name"]
     combos.append({"name": payer_name, "email": key, "signup": SEMINAR, "matched": "; ".join(kids)})
     reg_dt = family_earliest_reg.get(key)
@@ -3724,12 +3748,14 @@ for yrow in yomtzofe_roster_rows:
     if not key or key in seen_yomtzofe_family:
         continue
     seen_yomtzofe_family.add(key)
+    kids = dedupe(email_to_yomtzofe_kids.get(key, []))
     # A payment may have come in under either the parent's email or the registrant's own email -- check both
-    # before treating this family as unpaid (same idea as the Seminar loop above).
-    if (key, YOM_TZOFE) in seen or (p1 and (p1, YOM_TZOFE) in seen) or (pe and (pe, YOM_TZOFE) in seen):
+    # before treating this family as unpaid (same idea as the Seminar loop above). Also check by child name
+    # (see paid_children_by_signup note above) in case the payment resolved to neither email on file.
+    if ((key, YOM_TZOFE) in seen or (p1 and (p1, YOM_TZOFE) in seen) or (pe and (pe, YOM_TZOFE) in seen)
+            or (kids and all(k in paid_children_by_signup[YOM_TZOFE] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, YOM_TZOFE))
-    kids = dedupe(email_to_yomtzofe_kids.get(key, []))
     payer_name = yrow["Parent 1 Contact Name"] or yrow["Participant Name"]
     combos.append({"name": payer_name, "email": key, "signup": YOM_TZOFE, "matched": "; ".join(kids)})
     reg_dt = _yomtzofe_family_earliest_reg.get(key)
@@ -3780,12 +3806,14 @@ for trow in tetcamp_roster_rows:
     if not key or key in seen_tetcamp_family:
         continue
     seen_tetcamp_family.add(key)
+    kids = dedupe(email_to_tetcamp_kids.get(key, []))
     # A payment may have come in under either the parent's email or the registrant's own email -- check both
-    # before treating this family as unpaid (same idea as the Yom Tzofe loop above).
-    if (key, TET_CAMP) in seen or (p1 and (p1, TET_CAMP) in seen) or (pe and (pe, TET_CAMP) in seen):
+    # before treating this family as unpaid (same idea as the Yom Tzofe loop above). Also check by child name
+    # (see paid_children_by_signup note above) in case the payment resolved to neither email on file.
+    if ((key, TET_CAMP) in seen or (p1 and (p1, TET_CAMP) in seen) or (pe and (pe, TET_CAMP) in seen)
+            or (kids and all(k in paid_children_by_signup[TET_CAMP] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, TET_CAMP))
-    kids = dedupe(email_to_tetcamp_kids.get(key, []))
     payer_name = trow.get("Parent 1 Contact Name") or trow["Participant Name"]
     combos.append({"name": payer_name, "email": key, "signup": TET_CAMP, "matched": "; ".join(kids)})
     reg_dt = _tetcamp_family_earliest_reg.get(key)
@@ -3836,12 +3864,16 @@ for wrow in winter_camp_roster_rows:
     if not key or key in seen_winter_camp_family:
         continue
     seen_winter_camp_family.add(key)
+    kids = dedupe(email_to_winter_camp_kids.get(key, []))
     # A payment may have come in under either the parent's email or the registrant's own email -- check both
-    # before treating this family as unpaid (same idea as the Tet Camp loop above).
-    if (key, WINTER_CAMP) in seen or (p1 and (p1, WINTER_CAMP) in seen) or (pe and (pe, WINTER_CAMP) in seen):
+    # before treating this family as unpaid (same idea as the Tet Camp loop above). Also check by child name
+    # (see paid_children_by_signup note above) in case the payment resolved to neither email on file -- this is
+    # the case that was missing Nov 11-28, 2026 and generated phantom "Not yet paid" rows for Wiser/Maya,
+    # Polak/Danielle, the Mellers, Gusel/Joshua+Jacob, Barel/Ziv, and Deutsch/Eden.
+    if ((key, WINTER_CAMP) in seen or (p1 and (p1, WINTER_CAMP) in seen) or (pe and (pe, WINTER_CAMP) in seen)
+            or (kids and all(k in paid_children_by_signup[WINTER_CAMP] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, WINTER_CAMP))
-    kids = dedupe(email_to_winter_camp_kids.get(key, []))
     payer_name = wrow.get("Parent 1 Contact Name") or wrow["Participant Name"]
     combos.append({"name": payer_name, "email": key, "signup": WINTER_CAMP, "matched": "; ".join(kids)})
     reg_dt = _winter_camp_family_earliest_reg.get(key)
@@ -3886,10 +3918,16 @@ for hrow in shachbag_roster_rows:
     if not key or key in seen_shachbag_family:
         continue
     seen_shachbag_family.add(key)
-    if (key, SHACHBAG_CAMP) in seen:
+    kids = dedupe(email_to_shachbag_kids.get(key, []))
+    # Also check by child name (see paid_children_by_signup note above), not just this roster row's own raw
+    # email -- this is the check that was missing through Nov 28, 2026 and generated 59 phantom "Not yet paid"
+    # rows here, one for nearly every family on the roster: Shachbag Camp's "Email" column is very often the
+    # CAMPER's own personal address (set per child, so siblings each have a different one) rather than a shared
+    # parent email, so the raw email on this specific roster row essentially never matched the email the actual
+    # payment resolved to, even though that payment genuinely covered this same kid.
+    if (key, SHACHBAG_CAMP) in seen or (kids and all(k in paid_children_by_signup[SHACHBAG_CAMP] for k in kids)):
         continue  # already has at least one payment logged
     seen.add((key, SHACHBAG_CAMP))
-    kids = dedupe(email_to_shachbag_kids.get(key, []))
     payer_name = hrow.get("Registered by Participant Name") or hrow["Participant Name"]
     combos.append({"name": payer_name, "email": key, "signup": SHACHBAG_CAMP, "matched": "; ".join(kids)})
     reg_dt = _shachbag_family_earliest_reg.get(key)
