@@ -1869,8 +1869,20 @@ if os.path.exists(_WITHDRAWALS_PATH):
         withdrawal_rows_raw = list(csv.DictReader(f))
 
 def _withdrawal_event_to_signup(event_raw):
+    """Returns the matched signup constant, or None if event_raw doesn't recognizably name one -- added Dec 2,
+    2026, per Michal (see _resolve_ambiguous_withdrawal_signup below). This USED TO silently default anything
+    unrecognized straight to ANNUAL, which produced a real wrong answer for two helper-sheet rows where the
+    event column is just the literal placeholder text "event" (Floman/Gili, Oct 25 2026; shay/Daniela, Nov 25
+    2026): Michal confirmed the shay/Daniela row is actually a Winter Camp withdrawal, but it got silently filed
+    under Annual Membership and then "correctly" (for the wrong reason) reported as "no matching Authorize.net
+    credit found" -- it was searching the wrong signup's credits the whole time, even though a real $400 Winter
+    Camp credit for this family existed right there on Transactions. Only an EXPLICIT "yearly"/"annual" mention
+    (or a genuinely blank cell) is still treated as an unambiguous Annual Membership call here -- anything else
+    unrecognized now returns None so the caller resolves it properly instead of guessing."""
     event_raw = (event_raw or "").strip().lower()
-    if "yom tzofe" in event_raw or "yomtzofe" in event_raw:
+    if not event_raw or "yearly" in event_raw or "annual" in event_raw:
+        return ANNUAL
+    elif "yom tzofe" in event_raw or "yomtzofe" in event_raw:
         return YOM_TZOFE
     elif "tet camp" in event_raw or "tetcamp" in event_raw:
         return TET_CAMP
@@ -1880,7 +1892,35 @@ def _withdrawal_event_to_signup(event_raw):
         return SHACHBAG_CAMP
     elif "seminar" in event_raw:
         return SEMINAR
-    return ANNUAL  # "yearly"/"annual"/anything else -- the two explicit events are checked first
+    return None  # unrecognized (e.g. the literal placeholder "event") -- caller must resolve, not guess
+
+_ALL_WITHDRAWAL_SIGNUPS = [ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP]
+_WITHDRAWAL_EVENT_LABEL = {ANNUAL: "Annual Membership", SEMINAR: "Opening Seminar", YOM_TZOFE: "Yom Tzofe",
+                            TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp"}
+
+def _resolve_ambiguous_withdrawal_signup(parent_name, refund_amt_expected, w_date):
+    """Added Dec 2, 2026, per Michal: when the helper sheet's event column is unrecognized (see
+    _withdrawal_event_to_signup above), try every signup type and see which one actually has an Authorize.net
+    credit matching the logged refund amount for this family within the usual withdrawal-credit window --
+    confirmed this correctly identifies the shay/Daniela row as Winter Camp ($400.00 logged, a $400.00 credit
+    found only under Winter Camp, nothing under any other signup). Returns (signup, matched) -- matched is True
+    only if EXACTLY ONE signup produced a credit total equal to refund_amt_expected (within 1 cent); falls back
+    to (ANNUAL, False) -- the old default -- if nothing matches or more than one signup ties, so this can never
+    end up MORE wrong than the old behavior, and the caller adds a visible Notes flag either way so the
+    ambiguity itself is never silently hidden again."""
+    if refund_amt_expected is None:
+        return ANNUAL, False
+    hits = []
+    for candidate in _ALL_WITHDRAWAL_SIGNUPS:
+        email, _ = _resolve_withdrawal_family(parent_name, candidate)
+        if not email:
+            continue
+        credits = _find_matching_withdrawal_credits(email, candidate, w_date)
+        if credits and abs(sum(-r[3] for r in credits) - refund_amt_expected) < 0.01:
+            hits.append(candidate)
+    if len(hits) == 1:
+        return hits[0], True
+    return ANNUAL, False
 
 withdrawn_name_signup = set()  # (parent name lower, signup) -- consulted in the Transactions loop right below
 for _wr in withdrawal_rows_raw:
@@ -1888,7 +1928,15 @@ for _wr in withdrawal_rows_raw:
     _w_rtype = (_wr.get("refund type") or "").strip()
     if not _w_parent or not _w_rtype:
         continue  # blank/incomplete row -- skip rather than guess
-    withdrawn_name_signup.add((_w_parent.lower(), _withdrawal_event_to_signup(_wr.get("event"))))
+    _w_signup = _withdrawal_event_to_signup(_wr.get("event"))
+    if _w_signup is None:
+        # Ambiguous event text -- suppress the false "no roster match" flag against EVERY signup type rather
+        # than guessing just one, since this safety net only ever prevents a false positive (see "Withdrawals,
+        # part 1" above) and never itself claims a specific event.
+        for _s in _ALL_WITHDRAWAL_SIGNUPS:
+            withdrawn_name_signup.add((_w_parent.lower(), _s))
+    else:
+        withdrawn_name_signup.add((_w_parent.lower(), _w_signup))
 
 notes_map = {
     "k.mijelshon@gmail.com|" + ANNUAL: "2 kids on file (Yuval Elena, Gal Irma) -- confirm whether this payment covers one or both.",
@@ -3373,7 +3421,6 @@ for _wr in withdrawal_rows_raw:
     if not parent_name or not rtype_raw:
         continue  # blank/incomplete row -- skip rather than guess (same as part 1 above)
     rtype_lower = rtype_raw.lower()
-    signup = _withdrawal_event_to_signup(_wr.get("event"))
     w_date_raw = (_wr.get("Date") or "").strip()
     try:
         w_date = datetime.strptime(w_date_raw, "%Y-%m-%d")
@@ -3386,18 +3433,30 @@ for _wr in withdrawal_rows_raw:
     refund_amt_raw = (_wr.get("refund amount") or "").strip()
     is_refund = rtype_lower in ("refund", "both")
     is_adjust = rtype_lower in ("adjust", "both")
-    email, family_kids = _resolve_withdrawal_family(parent_name, signup)
     refund_amt_expected = None
     if refund_amt_raw:
         try:
             refund_amt_expected = float(refund_amt_raw.replace("$", "").replace(",", ""))
         except ValueError:
             pass  # leave blank rather than guess at an unparseable figure
+    # Added Dec 2, 2026, per Michal -- see _withdrawal_event_to_signup/_resolve_ambiguous_withdrawal_signup
+    # above: an unrecognized event string (e.g. the literal placeholder "event") no longer silently defaults to
+    # Annual Membership here -- it's resolved by matching the logged refund amount against actual
+    # Authorize.net credits across every signup type, with the ambiguity itself always surfaced in the Notes
+    # below (whether or not the auto-resolution found a confident match).
+    signup = _withdrawal_event_to_signup(_wr.get("event"))
+    ambiguous_event_raw = None
+    auto_resolved = False
+    if signup is None:
+        ambiguous_event_raw = (_wr.get("event") or "").strip()
+        signup, auto_resolved = _resolve_ambiguous_withdrawal_signup(parent_name, refund_amt_expected, w_date)
+    email, family_kids = _resolve_withdrawal_family(parent_name, signup)
     _parsed_withdrawals.append({
         "parent_name": parent_name, "participant_name": participant_name, "rtype_raw": rtype_raw,
         "signup": signup, "w_date": w_date, "updated_install_raw": updated_install_raw,
         "refund_amt_expected": refund_amt_expected, "is_refund": is_refund, "is_adjust": is_adjust,
         "email": email, "family_kids": family_kids,
+        "ambiguous_event_raw": ambiguous_event_raw, "auto_resolved": auto_resolved,
     })
 
 # Pass 2 -- group refund-eligible, family-matched rows by (email, signup) and find each group's shared
@@ -3445,8 +3504,24 @@ for _p in _parsed_withdrawals:
     rtype_raw, signup, w_date = _p["rtype_raw"], _p["signup"], _p["w_date"]
     updated_install_raw, refund_amt_expected = _p["updated_install_raw"], _p["refund_amt_expected"]
     is_refund, is_adjust, email, family_kids = _p["is_refund"], _p["is_adjust"], _p["email"], _p["family_kids"]
+    ambiguous_event_raw, auto_resolved = _p["ambiguous_event_raw"], _p["auto_resolved"]
 
     row_notes = []
+    if ambiguous_event_raw is not None:
+        # Added Dec 2, 2026, per Michal -- see _withdrawal_event_to_signup above. Always surfaced, whether or
+        # not auto-resolution found a confident match, so this never goes quiet again.
+        if auto_resolved:
+            row_notes.append(f"Helper sheet's event column just says \"{ambiguous_event_raw}\", not a "
+                              f"recognized event name -- auto-resolved to {_WITHDRAWAL_EVENT_LABEL[signup]} by "
+                              f"matching the ${refund_amt_expected:,.2f} Authorize.net credit found under that "
+                              f"event and no other. Please fix the helper sheet's event column so this doesn't "
+                              f"need guessing next time.")
+        else:
+            row_notes.append(f"Helper sheet's event column just says \"{ambiguous_event_raw}\", not a "
+                              f"recognized event name -- couldn't confirm which event this is from Authorize.net "
+                              f"credits (no single event had a matching credit), so this defaulted to Annual "
+                              f"Membership, which may be WRONG. Please fix the helper sheet's event column and "
+                              f"double-check this row.")
     if email is None:
         row_notes.append(f"No matching parent name found on the {_ROSTER_LABEL[signup]} -- can't tie this to a "
                           f"Signups row; check the spelling.")
