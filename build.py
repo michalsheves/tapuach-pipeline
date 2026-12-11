@@ -438,6 +438,27 @@ lines = [
      "working for all 3 real cases. No donation auto-detection wired up yet (no confirmed real case) -- would follow "
      "the same roster-Participant-Fee-column approach as Tet Camp/Winter Camp if one turns up, per the design note "
      "just above (installment plans rule out the simpler receipt-amount approach for this event).", "body"),
+    ("Dec 11, 2026 corrections, per Michal's review. (1) FAMILIES: every roster used to key a family by a different "
+     "email, so siblings registered under different emails were priced as one child (or left a phantom \"Not yet "
+     "paid\" row), and a scholarship often never reached the row the payment landed on. Rosters are now joined into "
+     "whole families -- any rows sharing an email or a child -- and each family's full child list, fee and "
+     "scholarship apply under every email it has on file. A child with no email anywhere is joined only when their "
+     "Emergency Contact is exactly one family's listed parent and they share a surname with a child in it. "
+     "(2) VOIDS: a charge that Authorize.net's report marks VOID stays on Transactions at $0 with a note -- its "
+     "receipt email had gone out before it was cancelled. (3) OVERPAID: a Signups row paid more than $1 over its "
+     "Expected Total now reads \"Overpaid -- check\" instead of \"Paid in full\", and the Dashboard's \"still owed\" adds "
+     "up positive balances only. (4) REGULAR PRICING: an Annual family whose first charge was Sep 26, 2026 or later "
+     "is priced $790/$760/$730; earlier families stay Early Bird. (5) UNRECOGNIZED DESCRIPTIONS: a card payment "
+     "whose description matches no event and doesn't say Tapuach Store still sits under Store but is flagged on "
+     "Transactions. (6) RECONCILIATION now also lists receipts missing from Authorize.net's report, amount "
+     "differences, voids, and receipt rows dropped for a malformed Transaction ID. (7) PAYOUTS: Payments Hub's "
+     "batch volume is compared as reported -- the daily data shows it is already net of refunds and before the ~2% "
+     "fee -- and a monthly deposits check was added; Payout by Event now uses actual month-to-date net deposits. "
+     "(8) From Michal's answers the same day: Shachbag Camp is $1,270 for the late registrations priced that way on "
+     "its roster (flight prices rose); Daniel Shleifer's Winter Camp fee stays at the $405 option picked at "
+     "registration; a charge described as \"Yearly registration missing installment payment\" is Annual Membership; "
+     "and a payment from a different email than the family's first one (the other parent, or a mistyped address) is "
+     "counted on the family's existing Signups row instead of starting a second row.", "body"),
 ]
 r = 5
 for text, kind in lines:
@@ -1011,9 +1032,21 @@ def _winter_camp_fee_for_grade(grade_str):
         return WINTER_CAMP_FEE_UPPER
     return None  # outside the registered grade range -- shouldn't happen, but don't guess
 
+# Per-participant Winter Camp fees confirmed by Michal that differ from the grade tier. Added Dec 11, 2026:
+# Penny Shleifer picked the $405 option when registering Daniel (12th grade, tier $320) and paid $405; Michal:
+# "she picked the wrong option, keep it that way" -- so his fee is $405, not an $85 overpayment to chase.
+# Keyed by the roster's Participant Name, lowercase.
+WINTER_CAMP_FEE_OVERRIDES = {
+    "shleifer, daniel": 405.0,
+}
+
+def _winter_camp_fee_for_row(wrow):
+    _ov = WINTER_CAMP_FEE_OVERRIDES.get(" ".join((wrow.get("Participant Name") or "").strip().lower().split()))
+    return _ov if _ov is not None else _winter_camp_fee_for_grade(wrow.get("Grade This Year", ""))
+
 for i, wrow in enumerate(winter_camp_roster_rows):
     _wc_grade = wrow.get("Grade This Year", "")
-    _wc_fee = _winter_camp_fee_for_grade(_wc_grade)
+    _wc_fee = _winter_camp_fee_for_row(wrow)
     vals = [wrow["Participant Name"], _wc_grade, _wc_fee if _wc_fee is not None else "?? (grade not recognized)",
             wrow.get("Registration Date", ""), wrow.get("Email", ""), wrow.get("Parent 1 Email", "")]
     body_row(ws, 3+i, vals, len(vals), start_col=1)
@@ -1070,7 +1103,7 @@ _winter_camp_family_donation_sum = defaultdict(float)
 for wrow in winter_camp_roster_rows:
     _key = _winter_camp_row_key(wrow)
     _wc_grade = wrow.get("Grade This Year", "")
-    _wc_fee = _winter_camp_fee_for_grade(_wc_grade) or 0.0  # unrecognized grade contributes $0 rather than crashing --
+    _wc_fee = _winter_camp_fee_for_row(wrow) or 0.0  # unrecognized grade contributes $0 rather than crashing --
                                                               # shouldn't happen given registration is 3rd-12th only
     try:
         _wc_raw = float((wrow.get("Participant Fee", "") or "0").replace("$", "").replace(",", ""))
@@ -1150,9 +1183,20 @@ for i, h in enumerate(headers):
 style_header(ws, 2, len(headers), start_col=1)
 
 SHACHBAG_CAMP_FEE = 1030.0  # flat per-participant fee -- confirmed by Michal, Nov 18, 2026
+# Added Dec 11, 2026, per Michal: families who joined very late pay $1,270, because flight prices went up. The
+# registration sheet's own "Participant Fee" column carries it (first seen Dec 9, 2026: Floman, Yuval and Bar
+# Siman Tov, Uri), so a row is priced $1,270 only when that column says exactly $1,270; anything else is $1,030.
+SHACHBAG_CAMP_FEE_LATE = 1270.0
+
+def _shachbag_row_fee(hrow):
+    try:
+        _raw = float((hrow.get("Participant Fee") or "").replace("$", "").replace(",", ""))
+    except ValueError:
+        return SHACHBAG_CAMP_FEE
+    return SHACHBAG_CAMP_FEE_LATE if abs(_raw - SHACHBAG_CAMP_FEE_LATE) < 0.01 else SHACHBAG_CAMP_FEE
 
 for i, hrow in enumerate(shachbag_roster_rows):
-    vals = [hrow["Participant Name"], hrow.get("Grade This Year", ""), SHACHBAG_CAMP_FEE, hrow.get("Registration Date", ""),
+    vals = [hrow["Participant Name"], hrow.get("Grade This Year", ""), _shachbag_row_fee(hrow), hrow.get("Registration Date", ""),
             hrow.get("Registered by Participant Name", ""), hrow.get("Email", "")]
     body_row(ws, 3+i, vals, len(vals), start_col=1)
     ws.cell(row=3+i, column=3).number_format = CURRENCY
@@ -1175,18 +1219,20 @@ wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 # Camp, if Michal confirms a real case).
 email_to_shachbag_kids = defaultdict(list)
 _shachbag_family_kids_count = defaultdict(int)
+_shachbag_family_fee_sum = defaultdict(float)
 for hrow in shachbag_roster_rows:
     _key = hrow.get("Email", "").strip().lower().replace("\\_", "_")
     if _key:
         email_to_shachbag_kids[_key].append(hrow["Participant Name"] + " (" + hrow.get("Grade This Year", "") + ")")
     _shachbag_family_kids_count[_key] += 1
+    _shachbag_family_fee_sum[_key] += _shachbag_row_fee(hrow)
 
 shachbag_family_fee = {}
 for hrow in shachbag_roster_rows:
     _key = hrow.get("Email", "").strip().lower().replace("\\_", "_")
     if not _key:
         continue
-    _total = SHACHBAG_CAMP_FEE * _shachbag_family_kids_count.get(_key, 0)
+    _total = _shachbag_family_fee_sum.get(_key, 0.0)
     shachbag_family_fee[_key] = _total
 
 # =========================================================================
@@ -1331,13 +1377,51 @@ _raw_tx = []
 for _path in sorted(glob.glob(os.path.join(DATA_DIR, "thread_*.csv"))):
     _raw_tx += _load_tx_csv(_path)
 
+# Added Dec 11, 2026, per Michal's review: a receipt row whose Transaction ID isn't a plausible Authorize.net ID
+# (11+ digits, digits only) is dropped here and reported, instead of being counted. Found from a real case: the
+# backup file thread_2026-10-08_to_2026-10-15.csv is a re-typed copy of rows that also exist in
+# thread_2026-10-07_to_2026-10-16.csv, and it carries Roey Steinhorn's $95 Yom Tzofe payment (real ID
+# 81849794009) a second time under the 10-digit ID "8184979009" -- one digit dropped while typing. Dedup is by
+# ID, so both copies were counted and his Yom Tzofe row showed $190 paid against $95. Content-based dedup is
+# deliberately NOT used (two real charges can share the same second, amount and invoice -- see txn_notes), so
+# the ID shape is the check.
+_TXNID_RE = re.compile(r"\d{11,13}")
+malformed_txn_rows = []  # raw receipt rows dropped for a malformed Transaction ID -- listed on the Reconciliation tab
 _seen_txnid = set()
 _dedup_tx = []
 for _r in _raw_tx:
+    _tid_raw = (_r.get("txnid") or "").strip()
+    if not _TXNID_RE.fullmatch(_tid_raw):
+        if _tid_raw not in {m["txnid"].strip() for m in malformed_txn_rows}:
+            malformed_txn_rows.append(_r)
+        continue
     if _r["txnid"] in _seen_txnid:
         continue
     _seen_txnid.add(_r["txnid"])
     _dedup_tx.append(_r)
+if malformed_txn_rows:
+    print("receipt rows DROPPED for a malformed Transaction ID:", len(malformed_txn_rows), "|",
+          "; ".join(f"{m['txnid']} ({m['name']}, ${m['amount']}, {m['datetime']})" for m in malformed_txn_rows))
+
+# Added Dec 11, 2026, per Michal's review: Authorize.net's own report (data/authorize_report.csv, the same file
+# the Reconciliation tab reads further down) marks a charge that was cancelled before it settled with Action
+# Code "VOID" and a $0 amount. The receipt email for that charge had already gone out, so it was sitting in
+# thread_*.csv as a normal payment and being counted as money received. Three real cases through Nov 30, 2026:
+# Shira Witelson $710.00 (Sep 24 -- replaced the next morning by two $88.75 installment plans), an unnamed
+# $92.50 "Yearly payment -" (Oct 19 -- re-keyed four minutes later as Ronit Grofman's), and Roni Gamlieli
+# $131.67 (Oct 25 -- part of her withdrawal: $131.67 voided + $101.67 credited = the $233.34 Michal logged).
+# A voided charge now stays on the Transactions tab for a complete ledger, but at $0 with a note. The report
+# is refreshed by hand every few weeks, so a void is only picked up once the report covering it is loaded.
+_report_action_by_txnid = {}
+_AUTH_REPORT_PATH_EARLY = os.path.join(DATA_DIR, "authorize_report.csv")
+if os.path.exists(_AUTH_REPORT_PATH_EARLY):
+    with open(_AUTH_REPORT_PATH_EARLY, newline="") as f:
+        for _rr in csv.DictReader(f):
+            _tid = (_rr.get("Transaction ID") or "").strip()
+            if _tid:
+                _report_action_by_txnid[_tid] = (_rr.get("Action Code") or "").strip().upper()
+void_notes = {}          # txn_id -> note for a charge Authorize.net reports as VOID (counted as $0)
+unrecognized_desc = {}   # txn_id -> raw description for a card payment that matched no known event or the Store
 
 def _parse_dt(s):
     s = re.sub(r"\s+[A-Z]{2,4}$", "", s.strip())  # strip trailing timezone abbreviation (EDT)
@@ -1358,7 +1442,9 @@ for _r in _dedup_tx:
     # Nov 3, 2026 -- same caveat as Yom Tzofe then: TET_CAMP's description string is an unconfirmed placeholder
     # (see its definition above), so a real Tet Camp receipt with a different description would currently fall
     # through to STORE until that placeholder is corrected.
-    _signup = (ANNUAL if ANNUAL in _desc else
+    # Dec 11, 2026, per Michal: a manually keyed catch-up charge described as "Shevet Tapuach - Yearly
+    # registration missing installment payment" is an Annual Membership payment.
+    _signup = (ANNUAL if (ANNUAL in _desc or "yearly registration" in _desc.lower()) else
                (SEMINAR if SEMINAR in _desc else
                 (YOM_TZOFE if YOM_TZOFE in _desc else
                  (TET_CAMP if TET_CAMP in _desc else
@@ -1367,6 +1453,17 @@ for _r in _dedup_tx:
     _amount = float(_r["amount"])
     if _r["txtype"].strip() == "Credit":
         _amount = -_amount
+    if _signup == STORE and "tapuach store" not in _desc.lower():
+        # Added Dec 11, 2026, per Michal's review: anything that matched none of the six event descriptions
+        # used to land in Tapuach Store silently -- the same fall-through that hid Yom Tzofe and Tet Camp
+        # receipts earlier in the season. It still lands in Store (so no total moves on its own), but is now
+        # flagged for review with the description quoted, unless the description actually says Tapuach Store.
+        unrecognized_desc[_r["txnid"].strip()] = _desc
+    if _report_action_by_txnid.get(_r["txnid"].strip()) == "VOID":
+        void_notes[_r["txnid"].strip()] = (
+            f"Authorize.net's report shows this charge as VOID -- cancelled before it settled, so nothing was "
+            f"collected. Counted as $0 here (the receipt email said ${abs(_amount):,.2f}).")
+        _amount = 0.0
     _row = (_d.strftime("%Y-%m-%d"), _d.strftime("%I:%M %p"), _signup, _amount,
             _r["name"].strip(), _r["email"].strip().lower(), _parse_card(_r["method"]),
             _r["invoice"].strip(), _r["txnid"].strip())
@@ -1889,6 +1986,236 @@ for hrow in shachbag_roster_rows:
         shachbag_family_fee.setdefault(_annual_e, _fee_for_fam)
 
 # =========================================================================
+# Family consolidation -- added Dec 11, 2026, per Michal's review.
+#
+# Every roster above keys a "family" differently: Annual by any of three email columns, Seminar/Yom Tzofe/Tet
+# Camp/Winter Camp by Parent 1 Email (falling back to the row's own Email), Shachbag Camp by the camper's own
+# Email. Whenever two siblings were registered under different emails, a payment matched BOTH children (the
+# kid lists were indexed under every email on a row) but the family's fee was taken from only ONE row key.
+# Real cases found Dec 11, 2026: seven two-kid Shachbag families expected at $1,030 instead of $2,060
+# (Goldfinger, Karelic, Telyas, Meller, Shuster, Hamerman, Vos), Lahav/Hon Winter Camp at $405 instead of
+# $810, Bitner Yom Tzofe at $95 instead of $190 -- and the reverse symptom, a sibling's fee stranded on a
+# phantom "Not yet paid" row of its own (Gaon, Shuster, Bar Siman Tov). Scholarships hit the same wall: a
+# scholarship resolved to one sibling's key never reached the row the payment actually landed on (five of the
+# seven Shachbag scholarships, e.g. Lilach Vos's 80%).
+#
+# This block builds ONE notion of a family across all six rosters -- any two roster rows that share an email
+# or a child belong to the same family -- and then rewrites the per-event lookups above (email_to_*_kids, the
+# *_family_fee dicts and the embedded-donation dicts) so that EVERY email a family has on file, on any roster,
+# carries that family's complete child list and complete fee for each event. Everything downstream (payment
+# matching, scholarships, Signups, the "not yet paid" backfills) keeps reading the same dicts and simply sees
+# whole families. Per-family figures are summed from the existing per-row-key figures, so a family that was
+# never split comes out exactly as before.
+#
+# Parent NAMES are deliberately not used to join families (two unrelated parents can share a name). The one
+# exception is a child with no email on any roster at all (e.g. Lihi Shuster): she is joined to a family only
+# if her Emergency Contact is exactly one family's listed parent AND she shares a surname with a child already
+# in that family. Those joins are printed below so they can be checked.
+# =========================================================================
+def _norm_email(v):
+    return (v or "").strip().lower().replace("\\_", "_")
+
+def _norm_name(v):
+    return " ".join((v or "").strip().lower().split())
+
+_fam_parent = {}
+def _fam_find(x):
+    _fam_parent.setdefault(x, x)
+    while _fam_parent[x] != x:
+        _fam_parent[x] = _fam_parent[_fam_parent[x]]
+        x = _fam_parent[x]
+    return x
+
+def _fam_union(a, b):
+    ra, rb = _fam_find(a), _fam_find(b)
+    if ra != rb:
+        _fam_parent[rb] = ra
+
+_FAMILY_ROSTERS = [  # (rows, child-name column, email columns, parent-name columns)
+    (roster_rows, "Contact Name", ("Parent 1 Email", "Parent 2 Email", "Email"), ("Parent 1 Contact Name", "Parent 2 Contact Name")),
+    (seminar_roster_rows, "Participant Name", ("Parent 1 Email", "Parent 2 Email"), ("Parent 1 Contact Name", "Parent 2 Contact Name")),
+    (yomtzofe_roster_rows, "Participant Name", ("Parent 1 Email", "Email"), ("Parent 1 Contact Name",)),
+    (tetcamp_roster_rows, "Participant Name", ("Parent 1 Email", "Email"), ("Parent 1 Contact Name",)),
+    (winter_camp_roster_rows, "Participant Name", ("Parent 1 Email", "Email", "Parent 2 Email"), ("Parent 1 Contact Name", "Parent 2 Contact Name")),
+    (shachbag_roster_rows, "Participant Name", ("Email",), ("Registered by Participant Name",)),
+]
+
+def _child_node(row, name_col):
+    _n = _norm_name(row.get(name_col, ""))
+    return ("c:" + _n) if _n else None
+
+for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+    for _r in _rows:
+        _cn = _child_node(_r, _ncol)
+        if not _cn:
+            continue
+        _fam_find(_cn)
+        for _c in _ecols:
+            _e = _norm_email(_r.get(_c, ""))
+            if _e:
+                _fam_union(_cn, "e:" + _e)
+for _wrow in winter_camp_roster_rows:  # the placeholder key a Winter Camp row gets when it has no email at all
+    _k = _winter_camp_row_key(_wrow)
+    _cn = _child_node(_wrow, "Participant Name")
+    if _cn and _k.startswith("no-email:"):
+        _fam_union(_cn, "e:" + _k)
+
+_parent_name_children = defaultdict(set)  # listed parent name -> child nodes of the rows it appears on
+for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+    for _r in _rows:
+        _cn = _child_node(_r, _ncol)
+        if not _cn:
+            continue
+        for _pc in _pcols:
+            _pn = _norm_name(_r.get(_pc, ""))
+            if _pn:
+                _parent_name_children[_pn].add(_cn)
+
+family_ec_links = []  # (child name, emergency contact, joined-to sibling) -- printed below for review
+_real_email_roots = {_fam_find(n) for n in list(_fam_parent) if n.startswith("e:") and not n.startswith("e:no-email:")}
+for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+    for _r in _rows:
+        _cn = _child_node(_r, _ncol)
+        if not _cn or _fam_find(_cn) in _real_email_roots:
+            continue  # this child already has a real email somewhere -- joined by email, nothing to infer
+        _ec = _norm_name((_r.get("Emergency Contact - First Name") or "") + " " + (_r.get("Emergency Contact - Last Name") or ""))
+        if not _ec:
+            continue
+        _targets = {_fam_find(_x) for _x in _parent_name_children.get(_ec, set())} - {_fam_find(_cn)}
+        if len(_targets) != 1:
+            continue  # that name is a listed parent for no family, or for more than one -- don't guess
+        _target = next(iter(_targets))
+        _surname = _cn[2:].split(",")[0].strip()
+        _sibs = [_n for _n in list(_fam_parent) if _n.startswith("c:") and _fam_find(_n) == _target
+                 and _n[2:].split(",")[0].strip() == _surname]
+        if _surname and _sibs:
+            _fam_union(_target, _cn)
+            _real_email_roots = {_fam_find(_x) for _x in _real_email_roots}
+            family_ec_links.append((_r.get(_ncol, "").strip(), _ec, _sibs[0][2:]))
+
+_family_emails_by_root = defaultdict(set)
+for _n in list(_fam_parent):
+    if _n.startswith("e:"):
+        _family_emails_by_root[_fam_find(_n)].add(_n[2:])
+
+def _family_emails_of(email):
+    """Every email (and Winter Camp no-email placeholder key) on file for the family this email belongs to --
+    just {email} itself if it isn't on any roster."""
+    _e = _norm_email(email)
+    if not _e:
+        return set()
+    _node = "e:" + _e
+    if _node not in _fam_parent:
+        return {_e}
+    return set(_family_emails_by_root[_fam_find(_node)]) | {_e}
+
+def _rows_by_family(rows, name_col):
+    out = defaultdict(list)
+    for _r in rows:
+        _cn = _child_node(_r, name_col)
+        if _cn:
+            out[_fam_find(_cn)].append(_r)
+    return out
+
+family_consolidation_log = []  # (event, kids, old fee values seen across the family's emails, new family fee)
+
+def _log_family_change(event_label, labels, old_values, new_value):
+    _olds = sorted({round(v, 2) for v in old_values if v is not None})
+    if _olds and _olds != [round(new_value, 2)]:
+        family_consolidation_log.append((event_label, "; ".join(labels), _olds, round(new_value, 2)))
+
+# Annual -- sibling-tier pricing counts the kids listed under an email, so the kid list is all that needs joining.
+for _root, _rws in _rows_by_family(roster_rows, "Contact Name").items():
+    _labels = dedupe([_r["Contact Name"] + " (" + _r["Grade This Year"] + ")" for _r in _rws])
+    for _e in _family_emails_by_root[_root]:
+        email_to_kids[_e] = list(_labels)
+
+# Opening Seminar -- per-row-key base fee / embedded donation / raw roster total, summed across the family's keys.
+for _root, _rws in _rows_by_family(seminar_roster_rows, "Participant Name").items():
+    _labels = dedupe([_r["Participant Name"] + " (" + _r["Grade This Year"] + ")" for _r in _rws])
+    _keys = dedupe([_norm_email(_r["Parent 1 Email"]) or _norm_email(_r["Parent 2 Email"]) for _r in _rws])
+    _base = sum(_seminar_family_decomp.get(_k, (_seminar_family_totals.get(_k, 0.0), 0.0))[0] for _k in _keys)
+    _don = sum(_seminar_family_decomp.get(_k, (0.0, 0.0))[1] for _k in _keys)
+    _raw = sum(_seminar_family_totals.get(_k, 0.0) for _k in _keys)
+    _emails = _family_emails_by_root[_root]
+    _log_family_change("Opening Seminar", _labels, [seminar_family_fee.get(_e) for _e in _emails], _base)
+    for _e in _emails:
+        email_to_seminar_kids[_e] = list(_labels)
+        seminar_family_fee[_e] = _base
+        if _don:
+            seminar_family_donation[_e] = (_don, _base, _raw)
+        else:
+            seminar_family_donation.pop(_e, None)
+
+# Yom Tzofe -- flat fee per registered participant.
+for _root, _rws in _rows_by_family(yomtzofe_roster_rows, "Participant Name").items():
+    _labels = dedupe([_r["Participant Name"] + " (" + _r["Grade This Year"] + ")" for _r in _rws])
+    _total = YOM_TZOFE_FEE * len(_rws)
+    _emails = _family_emails_by_root[_root]
+    _log_family_change("Yom Tzofe", _labels, [yomtzofe_family_fee.get(_e) for _e in _emails], _total)
+    for _e in _emails:
+        email_to_yomtzofe_kids[_e] = list(_labels)
+        yomtzofe_family_fee[_e] = _total
+
+# Tet Camp -- flat fee per participant; embedded donation decomposed per row key (as above) and summed.
+for _root, _rws in _rows_by_family(tetcamp_roster_rows, "Participant Name").items():
+    _labels = dedupe([_r["Participant Name"] + " (" + _r.get("Grade This Year", "") + ")" for _r in _rws])
+    _keys = dedupe([_norm_email(_r.get("Parent 1 Email", "")) or _norm_email(_r.get("Email", "")) for _r in _rws])
+    _total = TET_CAMP_FEE * len(_rws)
+    _raw = sum(_tetcamp_family_raw_sum.get(_k, 0.0) for _k in _keys if _k)
+    _don = sum(_decompose_tiered_fee(_tetcamp_family_raw_sum.get(_k, 0.0),
+                                      TET_CAMP_FEE * _tetcamp_family_kids_count.get(_k, 0))[1] for _k in _keys if _k)
+    _emails = _family_emails_by_root[_root]
+    _log_family_change("Tet Camp", _labels, [tetcamp_family_fee.get(_e) for _e in _emails], _total)
+    for _e in _emails:
+        email_to_tetcamp_kids[_e] = list(_labels)
+        tetcamp_family_fee[_e] = _total
+        if _don:
+            tetcamp_family_donation[_e] = (_don, _total, _raw)
+        else:
+            tetcamp_family_donation.pop(_e, None)
+
+# Winter Camp -- grade-tiered fee, embedded donation and raw roster total, summed across the family's row keys.
+for _root, _rws in _rows_by_family(winter_camp_roster_rows, "Participant Name").items():
+    _labels = dedupe([_r["Participant Name"] + " (" + _r.get("Grade This Year", "") + ")" for _r in _rws])
+    _keys = dedupe([_winter_camp_row_key(_r) for _r in _rws])
+    _total = sum(_winter_camp_family_fee_sum.get(_k, 0.0) for _k in _keys)
+    _don = sum(_winter_camp_family_donation_sum.get(_k, 0.0) for _k in _keys)
+    _raw = sum(_winter_camp_family_raw_sum.get(_k, 0.0) for _k in _keys)
+    _emails = _family_emails_by_root[_root]
+    _log_family_change("Winter Camp", _labels, [winter_camp_family_fee.get(_e) for _e in _emails], _total)
+    for _e in _emails:
+        email_to_winter_camp_kids[_e] = list(_labels)
+        winter_camp_family_fee[_e] = _total
+        if _don:
+            winter_camp_family_donation[_e] = (_don, _total, _raw)
+        else:
+            winter_camp_family_donation.pop(_e, None)
+
+# Shachbag Camp -- flat fee per registered participant.
+for _root, _rws in _rows_by_family(shachbag_roster_rows, "Participant Name").items():
+    _labels = dedupe([_r["Participant Name"] + " (" + _r.get("Grade This Year", "") + ")" for _r in _rws])
+    _total = sum(_shachbag_row_fee(_r) for _r in _rws)
+    _emails = _family_emails_by_root[_root]
+    _log_family_change("Shachbag Camp", _labels, [shachbag_family_fee.get(_e) for _e in _emails], _total)
+    for _e in _emails:
+        email_to_shachbag_kids[_e] = list(_labels)
+        shachbag_family_fee[_e] = _total
+
+print("families whose fee for an event was split across emails and is now whole:", len(family_consolidation_log))
+for _ev, _kids, _olds, _new in family_consolidation_log:
+    print(f"   {_ev}: {_kids} -- was {' / '.join(f'${v:,.2f}' for v in _olds)}, now ${_new:,.2f}")
+if family_ec_links:
+    print("children with no email on file, joined to a family by emergency contact + surname:",
+          "; ".join(f"{c} (emergency contact \"{ec}\", sibling of {sib})" for c, ec, sib in dedupe(family_ec_links)))
+
+def _family_seen(key, signup):
+    """True if ANY email on file for this roster key's family already has a Signups row for this signup -- used by
+    the "registered but not yet paid" backfills so one family can never get two rows for the same event just
+    because its children sit under different emails. (`seen` is built in the Signups section further down.)"""
+    return any((_e, signup) in seen for _e in _family_emails_of(key))
+
+# =========================================================================
 # Withdrawals, part 1 -- added Oct 6, 2026, per Michal. She maintains a small helper sheet, "Withdrawals for
 # Payments tracker" (Date, parent name, participant name, event, refund type [Refund/Adjust/Both], updated
 # installment amount [Adjust], refund amount [Refund]), logged whenever a family withdraws a participant
@@ -2020,6 +2347,10 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
         matched = ""
         flag = "OK"
         resolved_email[txn_id] = email.lower()
+        if txn_id in unrecognized_desc and txn_id not in void_notes:
+            flag = "Unrecognized description -- check"
+            alias_note = (f"Receipt description \"{unrecognized_desc[txn_id]}\" doesn't match any event or the "
+                          f"Tapuach Store, so this is sitting under Store by default. Please confirm what it was for.")
     else:
         if signup == SEMINAR:
             lookup = email_to_seminar_kids
@@ -2194,6 +2525,9 @@ for _tr in tx_rows:
     _dnote = donation_notes.get(_tr[8])
     if _dnote:
         _tr[11] = (_dnote + " " + _tr[11]) if _tr[11] else _dnote
+    _vnote = void_notes.get(_tr[8])
+    if _vnote:
+        _tr[11] = (_vnote + " " + _tr[11]) if _tr[11] else _vnote
 
 ws = wb.create_sheet("Transactions")
 ws["A1"] = (f"Raw payment ledger -- one row per Authorize.net receipt email or Venmo signup payment, {TX_DATE_RANGE} "
@@ -2281,6 +2615,11 @@ for row in tx_rows:
 # storefront (STEP 4c) already get an "unresolved/unmatched participant name" count in the summary -- Authorize.net
 # receipts (STEP 4, the largest and most common source) never did. This closes that gap so an unmatched payer name
 # is impossible to miss in STEP 5/STEP 7 of the daily run, the same as the other two sources already are.
+_unrecognized_rows = [row for row in tx_rows if row[10] == "Unrecognized description -- check"]
+print("card payments with an unrecognized description (filed under Store, flagged):", len(_unrecognized_rows),
+      ("| " + "; ".join(f"{row[4] or '(no name)'} ${row[3]:,.2f} \"{unrecognized_desc.get(row[8], '')}\" ({row[8]})"
+                         for row in _unrecognized_rows) if _unrecognized_rows else ""))
+print("voided charges counted as $0:", len(void_notes), ("| " + ", ".join(sorted(void_notes)) if void_notes else ""))
 _unmatched_roster_rows = [row for row in tx_rows if row[10] == "No roster match found"]
 print("Annual/Seminar transactions with no roster match:", len(_unmatched_roster_rows),
       ("| " + "; ".join(f"{row[4]} ({row[2][:20].strip()}, {row[8]})" for row in _unmatched_roster_rows) if _unmatched_roster_rows else ""))
@@ -2358,6 +2697,7 @@ def _settled_amount_net_of_fee(rr):
     return _samt * (1 - AUTHNET_FEE_RATE) if _samt > 0 else _samt
 
 recon_rows = []       # rows to display: (Transaction ID, Submit Date, Name, Email, Amount, Invoice Desc, Status)
+recon_other_rows = []  # same shape -- other disagreements between receipts and the report (added Dec 11, 2026)
 recon_report_count = 0
 recon_report_range = ""
 recon_available = os.path.exists(_AUTH_REPORT_PATH)
@@ -2417,6 +2757,50 @@ if recon_available:
         ])
     recon_rows.sort(key=lambda r: r[1])
 
+    # Added Dec 11, 2026, per Michal's review. The check above only asks one question -- does every approved
+    # transaction in Authorize.net's report have a receipt? These are the other ways the two can disagree, listed
+    # under the gaps on the tab (and counted separately in the printed summary, so "gaps" keeps its meaning):
+    #   - a receipt whose date falls inside the report's range but whose ID isn't in the report at all;
+    #   - a receipt and report row that share an ID but not an amount;
+    #   - a charge the report marks VOID (counted as $0 on Transactions -- see void_notes above);
+    #   - a receipt row dropped for a malformed Transaction ID (see malformed_txn_rows above).
+    _report_by_tid = {_tid: _rr for _tid, _rdt, _rr in _report_parsed}
+    _receipt_by_tid = {_r["txnid"].strip(): _r for _r in _dedup_tx}
+    for _tid, _r in _receipt_by_tid.items():
+        if _r["email"].strip().lower() in TEST_ACCOUNT_EMAILS:
+            continue
+        try:
+            _rx_dt = _parse_dt(_r["datetime"])
+        except ValueError:
+            _rx_dt = None
+        _rx_amt = float(_r["amount"])
+        _rx_base = [_tid, _rx_dt.strftime("%Y-%m-%d %I:%M %p") if _rx_dt else _r["datetime"], _r["name"].strip(),
+                    _r["email"].strip(), _rx_amt, _r["desc"].strip()]
+        _rep_row = _report_by_tid.get(_tid)
+        if _rep_row is None:
+            if _dated and _rx_dt is not None and _r_first <= _rx_dt <= _r_last:
+                _kind = "refund" if _r["txtype"].strip() == "Credit" else "charge"
+                recon_other_rows.append(_rx_base + [f"Receipt for this {_kind} exists, but it is NOT in Authorize.net's "
+                                                     f"report, which covers this date -- check it in the portal."])
+            continue
+        _action = (_rep_row.get("Action Code") or "").strip().upper()
+        if _action == "VOID":
+            recon_other_rows.append(_rx_base + ["Authorize.net's report marks this charge VOID (never collected) -- "
+                                                 "counted as $0 on Transactions."])
+            continue
+        try:
+            _rep_amt = float(_rep_row.get("Total Amount") or 0)
+        except ValueError:
+            continue
+        if abs(_rep_amt - _rx_amt) > 0.005:
+            recon_other_rows.append(_rx_base + [f"Amount differs: receipt ${_rx_amt:,.2f}, Authorize.net's report ${_rep_amt:,.2f}."])
+    for _m in malformed_txn_rows:
+        recon_other_rows.append([_m["txnid"].strip(), _m["datetime"], _m["name"].strip(), _m["email"].strip(),
+                                 float(_m["amount"]), _m["desc"].strip(),
+                                 "Receipt row DROPPED: its Transaction ID isn't a valid Authorize.net ID (likely "
+                                 "mistyped when the receipt was captured) -- not counted anywhere."])
+    recon_other_rows.sort(key=lambda r: str(r[1]))
+
 ws = wb.create_sheet("Reconciliation")
 if recon_available:
     _summary = (f"Checked {recon_report_count} transactions from Authorize.net's own report ({recon_report_range}) against the "
@@ -2427,6 +2811,9 @@ if recon_available:
                       "receipt emails -- these are worth a manual look ( search Gmail directly for the Transaction ID / amount / name).")
     else:
         _summary += "No gaps found -- every transaction in Authorize.net's report is accounted for on the Transactions tab."
+    if recon_other_rows:
+        _summary += (f" {len(recon_other_rows)} other item(s) are listed underneath (added Dec 11, 2026): receipts missing "
+                      "from the report, amount differences, voided charges, and receipt rows dropped for a bad Transaction ID.")
 else:
     _summary = ("No Authorize.net report has been loaded yet (data/authorize_report.csv not found). Michal pulls a \"Transaction "
                 "Detail\" export from the Authorize.net merchant portal every couple of weeks into a separate Google Sheet "
@@ -2438,7 +2825,7 @@ ws["A1"].alignment = Alignment(wrap_text=True, vertical="top")
 ws.merge_cells("A1:G1")
 ws.row_dimensions[1].height = 42
 
-headers = ["Transaction ID", "Submit Date/Time", "Customer Name", "Email", "Amount", "Invoice Description", "Authorize.net Status"]
+headers = ["Transaction ID", "Submit Date/Time", "Customer Name", "Email", "Amount", "Invoice Description", "Authorize.net Status / what to check"]
 for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
 style_header(ws, 2, len(headers), start_col=1)
@@ -2453,13 +2840,22 @@ if not recon_rows:
     _msg = "No gaps to show." if recon_available else "Nothing to compare yet -- see note above."
     ws.cell(row=3, column=1, value=_msg).font = SUB_FONT
     last_row = 3
+if recon_other_rows:
+    ws.cell(row=last_row + 2, column=1, value="Other items to check (receipt and report disagree in some other way)").font = SECTION_FONT
+    for i, row in enumerate(recon_other_rows):
+        rownum = last_row + 3 + i
+        body_row(ws, rownum, row, len(row), start_col=1)
+        ws.cell(row=rownum, column=5).number_format = CURRENCY
+        ws.cell(row=rownum, column=7).alignment = Alignment(wrap_text=True, vertical="top")
 
 ws.freeze_panes = "A3"
-autofit(ws, [15, 20, 22, 26, 12, 40, 20])
+autofit(ws, [15, 20, 22, 26, 12, 40, 60])
 ws.auto_filter.ref = f"A2:G{max(last_row, 2)}"
 
 wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 print("reconciliation gaps found:", len(recon_rows), "| report loaded:", recon_available)
+print("reconciliation, other items to check:", len(recon_other_rows),
+      ("| " + "; ".join(f"{r[0]} {r[2] or '(no name)'} ${r[4]:,.2f}: {r[6][:60]}" for r in recon_other_rows) if recon_other_rows else ""))
 
 # =========================================================================
 # SHEET: Payouts (added Sep 4, 2026, per Michal) -- cross-checks Payments Hub's own daily bank-deposit report against
@@ -2532,6 +2928,7 @@ payouts_available = len(payout_rows_raw) > 0
 # Net of Authorize.net's ~2% fee (added Nov 19, 2026, per Michal -- see _settled_amount_net_of_fee above), to
 # match Payments Hub's own figures, which are already fee-net.
 _settled_by_date = defaultdict(float)
+_settled_net_by_month = defaultdict(float)  # (year, month) of settlement -> charges less ~2% fee, less refunds
 _max_settle_date = None
 if recon_available:
     for _rr in _report_rows:
@@ -2545,8 +2942,12 @@ if recon_available:
         _sdate = _sdt.date()
         if _max_settle_date is None or _sdate > _max_settle_date:
             _max_settle_date = _sdate
-        _samt = _settled_amount_net_of_fee(_rr)
+        # Dec 11, 2026, per Michal's review: back to the GROSS settled amount (charges minus refunds) for the
+        # day-by-day comparison -- see the note on _batch_vol_net below. The fee-net figure is still summed per
+        # settlement month, for the monthly deposits check under the table.
+        _samt = _settled_amount(_rr)
         _settled_by_date[_sdate] += _samt
+        _settled_net_by_month[(_sdate.year, _sdate.month)] += _settled_amount_net_of_fee(_rr)
 
 payout_display_rows = []  # (date, deposit, batch_vol, txn_count, refunds_disp, batch_vol_net, our_total_disp, diff_disp, cum_gap, cum_gap_pct, status, mtd, notes)
 _cum_batch = 0.0
@@ -2590,7 +2991,16 @@ for _por in payout_rows_raw:
     # settlement gap, so _batch_vol_net (batch volume minus that day's reported refunds) is what actually feeds
     # the Day Difference / Cumulative Gap math below; the raw, as-reported Total Batch Volume stays in its own
     # column (C) for reference/audit, unchanged.
-    _batch_vol_net = _batch_vol - _refunds_amt
+    # Dec 11, 2026, per Michal's review: Payments Hub's "Total Batch Volume" is compared AS REPORTED. The Oct 15
+    # change subtracted the "Refunds" line from it and the Nov 19 change took ~2% off the Authorize.net side, but
+    # the daily figures show neither holds for batch volume: on ordinary days it equals Authorize.net's settled
+    # charges to the cent (Oct 13: $2,230.00 both; Oct 14: $2,065.02 both -- so it is BEFORE the fee), and on the
+    # day refunds settle it is already reduced by them (Oct 16: -$889.65 = $1,312.50 charges - $2,202.15 refunds;
+    # same on Oct 21 and Oct 26 -- so it is already NET of refunds). The "Refunds" line reports refunds issued
+    # that day, which then come off the NEXT batch. Subtracting them again and netting the fee produced a
+    # standing "Cumulative Gap" of about -$13,000 that wasn't real. The ~2% fee shows up in the DEPOSIT figures,
+    # which is what the monthly deposits check under the table compares.
+    _batch_vol_net = _batch_vol
 
     _in_range = _p_date is not None and recon_available and _max_settle_date is not None and _p_date <= _max_settle_date
     if _in_range:
@@ -2631,7 +3041,7 @@ for _por in payout_rows_raw:
 
     payout_display_rows.append([
         _p_date.strftime("%Y-%m-%d") if _p_date else _p_date_str,
-        _deposit, _batch_vol, _txn_count, _refunds_disp, _batch_vol_net, _our_total_disp, _diff_disp, _cum_gap, _cum_gap_pct, _status, _mtd, _notes,
+        _deposit, _batch_vol, _txn_count, _refunds_disp, (_refunds_amt or None), _our_total_disp, _diff_disp, _cum_gap, _cum_gap_pct, _status, _mtd, _notes,
     ])
 
 ws = wb.create_sheet("Payouts")
@@ -2642,10 +3052,26 @@ if payouts_available:
         _health = ("small and healthy" if abs(_last_cum_gap_pct) < 0.10 else
                     "worth keeping an eye on" if abs(_last_cum_gap_pct) < 0.20 else
                     "large enough to look into")
+        _in_range_dates = sorted(_dt.strptime(r[0], "%Y-%m-%d").date() for r in payout_display_rows
+                                 if r[10] == "Reference -- see Cumulative Gap")
+        _missing_days = []
+        if _in_range_dates:
+            from datetime import timedelta as _td_po
+            _d_po = _in_range_dates[0]
+            _have_po = set(_in_range_dates)
+            while _d_po <= _in_range_dates[-1]:
+                if _d_po not in _have_po and abs(_settled_by_date.get(_d_po, 0.0)) > 0.005:
+                    _missing_days.append(_d_po)
+                _d_po += _td_po(days=1)
+        _missing_settled = sum(_settled_by_date.get(_d, 0.0) for _d in _missing_days)
+        _missing_sentence = (
+            f" {len(_missing_days)} day(s) in that span have Authorize.net settlements but no Payments Hub snapshot "
+            f"({', '.join(f'{_d:%b %d}' for _d in _missing_days)}); Authorize.net settled ${_missing_settled:,.2f} on those days, "
+            f"with those days set aside the difference is ${_last_cum_gap + _missing_settled:+,.2f}."
+            if _missing_days else "")
         _cum_sentence = (f"As of {_last_cum_date:%b %d, %Y} (the most recent date both sources cover), the running Cumulative Gap "
-                          f"is ${_last_cum_gap:,.2f} ({_last_cum_gap_pct*100:.1f}% of cumulative batch volume, net of refunds and "
-                          f"Authorize.net's ~2% fee) -- "
-                          f"{_health}. Day-by-day, the settlement date Authorize.net records for a transaction routinely lands a day "
+                          f"is ${_last_cum_gap:,.2f} ({_last_cum_gap_pct*100:.1f}% of cumulative batch volume) -- "
+                          f"{_health}.{_missing_sentence} Day-by-day, the settlement date Authorize.net records for a transaction routinely lands a day "
                           "or more off from the date Payments Hub's batch closed, so per-day differences (columns G/H) are shown for "
                           "reference only, not as a pass/fail -- the Cumulative Gap columns are the more reliable \"is anything major "
                           "missing\" check, since a gap that stays small and keeps shrinking back down is just normal settlement lag, "
@@ -2654,17 +3080,15 @@ if payouts_available:
         _cum_sentence = ""
     _summary = (f"{len(payout_display_rows)} daily payout snapshot(s) from Payments Hub (the bank-side processor) -- {_in_range_n} "
                 f"within Authorize.net's report coverage, {_pending_n} still \"Pending\" until that report catches up. {_cum_sentence} "
-                "Added Oct 15, 2026, per Michal: Payments Hub's own \"Total Batch Volume\" (column C) is gross -- it does not "
-                "subtract that day's refunds, which it reports separately in \"Refunds\" (column E) -- so a new \"Batch Volume Net "
-                "of Refunds\" column (F) subtracts them, and THAT net figure (not the raw gross one) is what the Day Difference / "
-                "Cumulative Gap columns actually compare against Authorize.net's own already-refund-netted settled total; the raw "
-                "gross Total Batch Volume stays in column C unchanged, for reference. Total Deposit Amount and Month-to-Date Net "
-                "Deposits are shown for reference too, but not forced into a same-day match, since bank funding lags the batch by an "
-                "uneven number of days (see Read Me). Added Nov 19, 2026, per Michal: Payments Hub's batch/payout figures already "
-                "have Authorize.net's ~2% processing fee taken out -- that's the real money that lands in the bank -- so \"Our "
-                "Authorize.net Total\" (column G) now nets that same ~2% out of our side's gross settled $ too (none on refunds, "
-                "same as the Transactions tab's own fee column), instead of comparing a fee-net bank figure against a gross "
-                "Authorize.net one.")
+                "Changed Dec 11, 2026, per Michal's review: \"Total Batch Volume\" (column C) is now compared as Payments Hub "
+                "reports it, against Authorize.net's settled charges minus refunds (column G). The daily figures show batch "
+                "volume is already net of refunds (Oct 16: -$889.65 = $1,312.50 charges - $2,202.15 refunds) and is before the "
+                "~2% fee (Oct 13 and 14 match Authorize.net's charges to the cent), so the earlier adjustments -- subtracting "
+                "the \"Refunds\" line again (Oct 15) and taking ~2% off the Authorize.net side (Nov 19) -- created a gap that "
+                "wasn't real. Column F now just shows the refund amount Payments Hub reported that day (it comes off the next "
+                "batch). The ~2% fee is taken out of the DEPOSITS, so the \"Monthly deposits check\" under the table compares "
+                "each month's Month-to-Date Net Deposits with 98% of that month's settled charges less refunds -- that is the "
+                "check that shows whether the money reached the bank.")
 else:
     _summary = ("No payout data loaded yet ( no data/payouts_*.csv files found). Michal forwards Payments Hub's daily bank-deposit "
                 "snapshot emails to gizbartapuach@israelscouts.org; once the daily refresh has pulled at least one, this tab will "
@@ -2675,9 +3099,9 @@ ws["A1"].alignment = Alignment(wrap_text=True, vertical="top")
 ws.merge_cells("A1:M1")
 ws.row_dimensions[1].height = 84
 
-headers = ["Date", "Total Deposit Amount", "Total Batch Volume (gross)", "Transactions", "Refunds",
-           "Batch Volume Net of Refunds", "Our Authorize.net Total (by Settlement Date, net of refunds & ~2% fee)",
-           "Day Difference (Net Batch Volume - Ours)",
+headers = ["Date", "Total Deposit Amount", "Total Batch Volume (as reported: net of refunds, before fee)", "Transactions", "Refunds",
+           "Refunds reported that day ($)", "Our Authorize.net Total (charges minus refunds, by Settlement Date)",
+           "Day Difference (Batch Volume - Ours)",
            "Cumulative Gap ($)", "Cumulative Gap (%)", "Status", "Month-to-Date Net Deposits", "Notes"]
 for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
@@ -2708,6 +3132,44 @@ else:
     ws.cell(row=3, column=1, value="Nothing to show yet -- see note above.").font = SUB_FONT
     last_row = 3
 
+# Monthly deposits check -- added Dec 11, 2026, per Michal's review. Payments Hub's own Month-to-Date Net Deposits at
+# the last snapshot of each month, against Authorize.net's settled charges less the ~2% fee, less refunds, for
+# settlements dated in that month. Only months the Authorize.net report fully covers are listed. This is the
+# comparison that says whether the money reached the bank; it doesn't depend on every daily snapshot being present.
+payout_month_check = []  # (month label, PH month-end MTD deposits, our fee-net settled, difference, snapshot date)
+if payout_display_rows and recon_available and _max_settle_date is not None:
+    import calendar as _cal_po
+    _mtd_by_month = {}
+    for _por in payout_rows_raw:  # date-sorted, so the last snapshot in each month wins
+        try:
+            _pd_po = _dt.strptime((_por.get("date") or "").strip(), "%Y-%m-%d").date()
+            _mtd_by_month[(_pd_po.year, _pd_po.month)] = (float(_por.get("mtd_net_deposits") or 0), _pd_po)
+        except ValueError:
+            continue
+    for (_y, _m), (_mtd_val, _snap_date) in sorted(_mtd_by_month.items()):
+        _month_end = _dt(_y, _m, _cal_po.monthrange(_y, _m)[1]).date()
+        if _max_settle_date < _month_end:
+            continue  # the Authorize.net report doesn't cover this whole month yet
+        _ours_net = _settled_net_by_month.get((_y, _m), 0.0)
+        payout_month_check.append((f"{_cal_po.month_abbr[_m]} {_y}", _mtd_val, _ours_net, _mtd_val - _ours_net, _snap_date))
+if payout_month_check:
+    _mc_top = last_row + 5
+    ws.cell(row=_mc_top, column=1, value="Monthly deposits check").font = SECTION_FONT
+    for _ci, _h in enumerate(["Month", "Payments Hub month-to-date net deposits (last snapshot)",
+                              "Authorize.net: settled charges less ~2% fee, less refunds", "Difference", "Last snapshot"]):
+        ws.cell(row=_mc_top + 1, column=1 + _ci, value=_h)
+    style_header(ws, _mc_top + 1, 5, start_col=1)
+    for _ri, (_lbl, _a, _b, _c, _sd_po) in enumerate(payout_month_check):
+        body_row(ws, _mc_top + 2 + _ri, [_lbl, _a, _b, _c, _sd_po.strftime("%Y-%m-%d")], 5, start_col=1)
+        for _col in (2, 3, 4):
+            ws.cell(row=_mc_top + 2 + _ri, column=_col).number_format = CURRENCY
+    _mc_tot = _mc_top + 2 + len(payout_month_check)
+    body_row(ws, _mc_tot, ["Total", sum(x[1] for x in payout_month_check), sum(x[2] for x in payout_month_check),
+                           sum(x[3] for x in payout_month_check), None], 5, start_col=1)
+    for _col in (1, 2, 3, 4):
+        ws.cell(row=_mc_tot, column=_col).font = BOLD_FONT
+        if _col > 1:
+            ws.cell(row=_mc_tot, column=_col).number_format = CURRENCY
 ws.freeze_panes = "A3"
 autofit(ws, [12, 16, 16, 12, 16, 18, 26, 20, 16, 14, 26, 18, 30])
 ws.auto_filter.ref = f"A2:M{max(last_row, 2)}"
@@ -2716,6 +3178,10 @@ wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 print("payout rows loaded:", len(payout_display_rows), "| in Authorize.net coverage:",
       sum(1 for r in payout_display_rows if r[10] == "Reference -- see Cumulative Gap"),
       "| final cumulative gap:", f"{_last_cum_gap:,.2f} ({_last_cum_gap_pct*100:.1f}%)" if _last_cum_gap is not None else "n/a")
+if payout_month_check:
+    print("monthly deposits check (Payments Hub deposits vs Authorize.net net of fee and refunds):",
+          "; ".join(f"{m}: {a:,.2f} vs {b:,.2f} ({c:+,.2f})" for m, a, b, c, _ in payout_month_check),
+          f"| total difference {sum(x[3] for x in payout_month_check):+,.2f}")
 
 # =========================================================================
 # SHEET: Payout by Event (added Sep 11, 2026, per Michal) -- estimates how much of the ACTUAL bank-side payout
@@ -2751,7 +3217,7 @@ _PBE_SCOPE_START = _dt(2026, 8, 1).date()
 
 def _classify_desc_pbe(desc):
     d = (desc or "")
-    if ANNUAL in d:
+    if ANNUAL in d or "yearly registration" in d.lower():
         return ANNUAL
     if SEMINAR in d:
         return SEMINAR
@@ -2818,16 +3284,18 @@ for _por in payout_rows_raw:
         continue
     if not (recon_available and _max_settle_date is not None and _p_date <= _max_settle_date):
         continue
+    # Dec 11, 2026, per Michal's review: the "actual bank payout" for a month is now Payments Hub's own
+    # Month-to-Date Net Deposits at that month's latest covered snapshot -- the money that actually reached the
+    # bank, already after the ~2% fee and refunds -- instead of batch volume minus the "Refunds" line (batch
+    # volume is before the fee and already net of refunds; see the Payouts tab). It is the like-for-like match
+    # for the fee-net "Cumulative Settled" figures this tab compares it with, and it doesn't lose a day when a
+    # daily snapshot email is missing. payout_rows_raw is date-sorted, so each month's last snapshot wins.
     try:
-        _batch_vol = float(_por.get("total_batch_volume") or 0)
+        _mtd_pbe = float(_por.get("mtd_net_deposits") or 0)
     except ValueError:
-        _batch_vol = 0.0
-    try:
-        _refunds_amt_pbe = float(_por.get("refunds_amount") or 0)
-    except ValueError:
-        _refunds_amt_pbe = 0.0
+        continue
     _month_key = (_p_date.year, _p_date.month)
-    _batch_by_month[_month_key] += (_batch_vol - _refunds_amt_pbe)
+    _batch_by_month[_month_key] = _mtd_pbe
     _pbe_months.add(_month_key)
 
 _pbe_sorted_months = sorted(_pbe_months)
@@ -2861,11 +3329,10 @@ _pbe_summary = (
     "included here -- see the Signups/Donations/Store Purchases tabs for the full picture including Venmo. Each "
     "event's estimated payout = that event's cumulative settled $ x ((cumulative actual bank batch volume / "
     "cumulative settled $ across all events). This is an approximation, not an exact figure, since Payments "
-    "Hub's own daily report has no per-event breakdown. Added Oct 15, 2026, per Michal: the \"Cumulative Actual "
-    "Bank Payout\" figure below is net of refunds -- Payments Hub's daily \"Total Batch Volume\" is gross and "
-    "reports that day's refunds separately, so each day's refunds are subtracted before this monthly total is "
-    "built, to match the already-refund-netted Authorize.net settled totals it's compared against (same fix as "
-    "the Payouts tab). Added Nov 19, 2026, per Michal: \"Cumulative Donations\" is the running total of settled "
+    "Hub's own daily report has no per-event breakdown. Changed Dec 11, 2026, per Michal's review: the \"Cumulative "
+    "Actual Bank Payout\" figure below is now Payments Hub's Month-to-Date Net Deposits (each month's latest covered "
+    "snapshot, added up) -- the money that actually reached the bank, after the ~2% fee and refunds -- instead of "
+    "daily batch volume minus the \"Refunds\" line, which counted refunds twice (see the Payouts tab). Added Nov 19, 2026, per Michal: \"Cumulative Donations\" is the running total of settled "
     "Donation Add-ons (see Donations tab) -- a SUBSET already counted inside the per-event Settled columns above, "
     "shown separately just so the donation total is visible at a glance without cross-referencing the Donations "
     "tab. Also added Nov 19, 2026, per Michal: Payments Hub's own batch/payout figures already have Authorize.net's "
@@ -2885,7 +3352,7 @@ headers = ["Month", "Cumulative Settled -- Annual Membership", "Cumulative Settl
            "Cumulative Settled -- Shachbag Camp", "Cumulative Settled -- Tapuach Store",
            "Cumulative Settled -- Total (Authorize.net, net of refunds & ~2% fee)",
            "Cumulative Donations (subset of Settled totals above -- added Nov 19, 2026, per Michal)",
-           "Cumulative Actual Bank Payout (Payments Hub, net of refunds)", "Allocation Ratio (Payout / Settled)",
+           "Cumulative Actual Bank Payout (Payments Hub month-to-date net deposits)", "Allocation Ratio (Payout / Settled)",
            "Est. Payout -- Annual Membership", "Est. Payout -- Opening Seminar", "Est. Payout -- Yom Tzofe",
            "Est. Payout -- Tet Camp", "Est. Payout -- Winter Camp", "Est. Payout -- Shachbag Camp",
            "Est. Payout -- Tapuach Store"]
@@ -3066,19 +3533,44 @@ print("venmo activity rows written:", len(venmo_activity_rows), "| available:", 
 # stacked by how many kids are registering, not a flat per-kid price. All transactions logged so far are
 # Early Bird (before the Sep 25, 2026 switch to Regular pricing).
 SIBLING_TIERS_EARLYBIRD = [740, 710, 680, 650]  # 1st, 2nd, 3rd, 4th kid
+# Added Dec 11, 2026, per Michal's review: Regular pricing (Price Reference tab: $790/$760/$730 from Sep 25,
+# 2026) was never applied -- every family was priced Early Bird, so 15 families who joined after the switch
+# showed $50 "overpaid" and others mid-plan showed a balance $50-$100 too low. The Annual Roster carries no
+# registration date, so the tier is decided by the family's first Annual charge: Sep 26, 2026 or later is
+# Regular. (A Sep 24 Early Bird signup on an installment plan has its first charge the morning of Sep 25;
+# the first $790 charges appear on Sep 26 -- checked against every Annual family in the data on Dec 11, 2026.)
+# No 4th-kid Regular price is listed, so a 4-kid Regular family is left for Michal to confirm.
+SIBLING_TIERS_REGULAR = [790, 760, 730]
+REGULAR_PRICING_FIRST_CHARGE = "2026-09-26"
+_first_annual_charge = {}  # any family email -> date of the family's earliest Annual charge
+for _tr in tx_rows:
+    if _tr[2] == ANNUAL and _tr[3] > 0:
+        for _e in _family_emails_of(resolved_email.get(_tr[8], _tr[5])) | {(_tr[5] or "").lower()}:
+            if _e and (_e not in _first_annual_charge or _tr[0] < _first_annual_charge[_e]):
+                _first_annual_charge[_e] = _tr[0]
+
+def _annual_tiers(email):
+    _first = _first_annual_charge.get((email or "").lower())
+    if _first and _first >= REGULAR_PRICING_FIRST_CHARGE:
+        return SIBLING_TIERS_REGULAR, "Regular"
+    return SIBLING_TIERS_EARLYBIRD, "Early Bird"
 
 def annual_family_total(email):
     """Sum of sibling-discount tiers for however many roster kids match this payer's email."""
     n = len(dedupe(email_to_kids.get(email.lower(), [])))
-    if n == 0 or n > len(SIBLING_TIERS_EARLYBIRD):
+    _tiers, _ = _annual_tiers(email)
+    if n == 0 or n > len(_tiers):
         return None
-    return sum(SIBLING_TIERS_EARLYBIRD[:n])
+    return sum(_tiers[:n])
 
 def sibling_note(email, paid_note_suffix=""):
     n = len(dedupe(email_to_kids.get(email.lower(), [])))
     total = annual_family_total(email)
-    tiers = "+".join(f"${t}" for t in SIBLING_TIERS_EARLYBIRD[:n])
-    return f"{n} kid(s) on file -- Early Bird sibling pricing {tiers} = ${total}." + paid_note_suffix
+    _tiers, _label = _annual_tiers(email)
+    tiers = "+".join(f"${t}" for t in _tiers[:n])
+    _why = (f" (first Annual charge {_first_annual_charge[email.lower()]}, after the Sep 25 switch)"
+            if _label == "Regular" else "")
+    return f"{n} kid(s) on file -- {_label} sibling pricing{_why} {tiers} = ${total}." + paid_note_suffix
 
 def seminar_note(email, paid_note_suffix=""):
     key = email.lower()
@@ -3112,14 +3604,19 @@ def winter_camp_note(email, paid_note_suffix=""):
     key = email.lower()
     kids = dedupe(email_to_winter_camp_kids.get(key, []))
     total = winter_camp_family_fee.get(key)
+    _ov_kids = [k for k in kids if " ".join(k.rsplit(" (", 1)[0].strip().lower().split()) in WINTER_CAMP_FEE_OVERRIDES]
+    _ov_txt = ("".join(f" {k.rsplit(' (', 1)[0]} is kept at "
+                       f"${WINTER_CAMP_FEE_OVERRIDES[' '.join(k.rsplit(' (', 1)[0].strip().lower().split())]:.0f}, the option "
+                       f"picked at registration (per Michal, Dec 11, 2026)." for k in _ov_kids))
     return (f"Winter Camp Roster confirms {', '.join(kids)} -- grade-tiered fee (${WINTER_CAMP_FEE_LOWER:.0f} grades "
-            f"3rd-9th / ${WINTER_CAMP_FEE_UPPER:.0f} grades 10th-12th) totals ${total:.2f}.") + paid_note_suffix
+            f"3rd-9th / ${WINTER_CAMP_FEE_UPPER:.0f} grades 10th-12th) totals ${total:.2f}.{_ov_txt}") + paid_note_suffix
 
 def shachbag_note(email, paid_note_suffix=""):
     key = email.lower()
     kids = dedupe(email_to_shachbag_kids.get(key, []))
     total = shachbag_family_fee.get(key)
-    return (f"Shachbag Camp Roster confirms {', '.join(kids)} -- flat ${SHACHBAG_CAMP_FEE:.0f}/participant totals "
+    return (f"Shachbag Camp Roster confirms {', '.join(kids)} -- ${SHACHBAG_CAMP_FEE:.0f}/participant "
+            f"(${SHACHBAG_CAMP_FEE_LATE:,.0f} for the late registrations priced that way on the roster) totals "
             f"${total:.2f}.") + paid_note_suffix
 
 # =========================================================================
@@ -3162,26 +3659,40 @@ def _family_seminar_eligible(name_key):
 with open(os.path.join(DATA_DIR, "scholarships_refresh.csv"), encoding="utf-8", errors="replace") as f:
     scholarship_rows = list(csv.DictReader(f))
 
+def _family_key_for_name_any_roster(name_key, kids_lookup):
+    """Added Dec 11, 2026 (see "Family consolidation" above): a scholarship parent name that isn't listed on
+    THIS event's roster is looked up on every other roster too, and resolved to whichever of that family's
+    emails has children registered for this event."""
+    for _m in (name_to_family_key, name_to_seminar_family_key, name_to_yomtzofe_family_key,
+               name_to_tetcamp_family_key, name_to_winter_camp_family_key, name_to_shachbag_family_key):
+        _e = _m.get(name_key)
+        if not _e:
+            continue
+        for _fe in sorted(_family_emails_of(_e)):
+            if kids_lookup.get(_fe):
+                return _fe
+    return None
+
 def _resolve_scholarship_family(name, event):
     """(lookup_email, kids, pre_discount_total) for a scholarship's parent name, or (None, [], None) if that
     family hasn't registered a kid for this event yet (or the name doesn't match anything on file)."""
     name_key = name.strip().lower()
     if event == ANNUAL:
-        email = name_to_family_key.get(name_key)
+        email = name_to_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_kids)
         if not email:
             return None, [], None
         return email, dedupe(email_to_kids.get(email, [])), annual_family_total(email)
     elif event == YOM_TZOFE:
         # Added Oct 5, 2026, per Michal -- Yom Tzofe scholarships work the same way, just against the Yom Tzofe
         # Roster/family-fee lookups instead of the Annual/Seminar ones.
-        email = name_to_yomtzofe_family_key.get(name_key)
+        email = name_to_yomtzofe_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_yomtzofe_kids)
         if not email:
             return None, [], None
         return email, dedupe(email_to_yomtzofe_kids.get(email, [])), yomtzofe_family_fee.get(email)
     elif event == TET_CAMP:
         # Added Nov 3, 2026, per Michal -- Tet Camp scholarships work the same way, against the Tet Camp
         # Roster/family-fee lookups (currently empty until the registration sheet exists -- see Read Me).
-        email = name_to_tetcamp_family_key.get(name_key)
+        email = name_to_tetcamp_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_tetcamp_kids)
         if not email:
             return None, [], None
         return email, dedupe(email_to_tetcamp_kids.get(email, [])), tetcamp_family_fee.get(email)
@@ -3190,19 +3701,19 @@ def _resolve_scholarship_family(name, event):
         # Roster/family-fee lookups (currently empty until the registration sheet exists -- see Read Me). The
         # pre_total returned here (winter_camp_family_fee) is already the grade-tiered SUM of this family's
         # kids' own fees, not a single flat number -- the scholarship discount below is applied on top of that.
-        email = name_to_winter_camp_family_key.get(name_key)
+        email = name_to_winter_camp_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_winter_camp_kids)
         if not email:
             return None, [], None
         return email, dedupe(email_to_winter_camp_kids.get(email, [])), winter_camp_family_fee.get(email)
     elif event == SHACHBAG_CAMP:
         # Added Nov 18, 2026, per Michal -- Shachbag Camp scholarships work the same way, against the Shachbag
         # Camp Roster/family-fee lookups (currently empty until the registration sheet exists -- see Read Me).
-        email = name_to_shachbag_family_key.get(name_key)
+        email = name_to_shachbag_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_shachbag_kids)
         if not email:
             return None, [], None
         return email, dedupe(email_to_shachbag_kids.get(email, [])), shachbag_family_fee.get(email)
     else:
-        email = name_to_seminar_family_key.get(name_key)
+        email = name_to_seminar_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_seminar_kids)
         if not email:
             return None, [], None
         return email, dedupe(email_to_seminar_kids.get(email, [])), seminar_family_fee.get(email)
@@ -3337,7 +3848,10 @@ disc_raw if disc_raw.startswith("$") else f"${disc_raw}")
     note = (f"Scholarship on file ({disc_label} off, via the Scholarships 2026-2027 sheet): normal price "
             f"${pre_total:.2f} for {len(kids)} kid(s) ({'; '.join(kids)}), reduced by ${scholarship_amt:.2f} to "
             f"${owes:.2f}.")
-    for alias in _family_alias_emails(kids, event) | {email}:
+    # Dec 11, 2026: every email the family has on ANY roster, not just this event's -- a payment that came in
+    # under a parent email only the Annual Roster knows about (the usual case for Shachbag Camp, whose sheet
+    # lists the camper's own email) was never picking the scholarship up. See "Family consolidation" above.
+    for alias in _family_alias_emails(kids, event) | {email} | _family_emails_of(email):
         scholarship_expected[(alias, event)] = (owes, note)
 
 print("scholarship rows loaded:", len(scholarship_rows), "| registered families matched:",
@@ -3716,6 +4230,17 @@ seen = set()
 combos = []
 expected_map = {}
 combo_lookup_email = {}  # (raw payer email, signup) -> roster email actually used to match (see note below)
+# Added Dec 11, 2026, per Michal's review: a Signups row is keyed by the payer email of the family's FIRST payment
+# for that signup. A later payment from a different email (the other parent, or a mistyped address on a manually
+# keyed charge -- e.g. Ronit Grofman's catch-up payment came in as "rgofman@gmail.com") used to start a second
+# row for the same family with the full Expected Total repeated on it. Such a payment is now counted on the
+# family's existing row instead: matched by family (any email the family has on file) or, for a payer who isn't
+# on any roster any more (a fully withdrawn family), by payer name. The row's formulas add up every email merged
+# into it, and its Notes say which.
+_combo_email_for = {}                    # (raw payer email, signup) -> the Signups row email it is counted under
+combo_extra_emails = defaultdict(list)   # (row email, signup) -> other payer emails counted on that row
+_combo_by_family = {}                    # (any family email, signup) -> row email
+_combo_by_name = {}                      # (payer name, signup) -> row email -- only for payers on no roster
 for row in tx_rows:
     signup = row[2]
     if signup == STORE:
@@ -3726,8 +4251,27 @@ for row in tx_rows:
     # note lookups below, while `email` (the raw payer email) stays what's shown on the Signups tab and what
     # the live COUNTIFS/SUMIFS formulas there match against Transactions, so those formulas keep working.
     lookup_email = resolved_email.get(row[8], email)
+    _row_email = _combo_email_for.get((email, signup))
+    if _row_email is None:
+        _payer_key = KNOWN_PAYER_NAME_ALIASES.get((row[4] or "").strip().lower(), (row[4] or "").strip().lower())
+        _fam = _family_emails_of(lookup_email) | {lookup_email, email}
+        _row_email = next((_combo_by_family[(_e, signup)] for _e in sorted(_fam) if (_e, signup) in _combo_by_family), None)
+        if _row_email is None and not row[9] and _payer_key:
+            _row_email = _combo_by_name.get((_payer_key, signup))
+        if _row_email is None:
+            _row_email = email
+        _combo_email_for[(email, signup)] = _row_email
+        for _e in _fam:
+            _combo_by_family.setdefault((_e, signup), _row_email)
+        if _payer_key and not row[9]:
+            _combo_by_name.setdefault((_payer_key, signup), _row_email)
+        if _row_email != email:
+            combo_extra_emails[(_row_email, signup)].append(email)
+    if _row_email != email:
+        seen.add((email, signup))
+        email = _row_email  # from here on this payment belongs to the family's existing row
     key = (email, signup)
-    combo_lookup_email[key] = lookup_email
+    combo_lookup_email.setdefault(key, lookup_email)
     if key not in seen:
         seen.add(key)
         if lookup_email != email:
@@ -3816,7 +4360,7 @@ for srow in seminar_roster_rows:
     # A payment may have come in under EITHER parent's email, not just the canonical key above --
     # check both before treating this family as unpaid (see the seminar_family_fee note above). Also check by
     # child name (see paid_children_by_signup note above) in case the payment resolved to neither email on file.
-    if ((key, SEMINAR) in seen or (p1 and (p1, SEMINAR) in seen) or (p2 and (p2, SEMINAR) in seen)
+    if (_family_seen(key, SEMINAR) or (key, SEMINAR) in seen or (p1 and (p1, SEMINAR) in seen) or (p2 and (p2, SEMINAR) in seen)
             or (kids and all(k in paid_children_by_signup[SEMINAR] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, SEMINAR))
@@ -3871,7 +4415,7 @@ for yrow in yomtzofe_roster_rows:
     # A payment may have come in under either the parent's email or the registrant's own email -- check both
     # before treating this family as unpaid (same idea as the Seminar loop above). Also check by child name
     # (see paid_children_by_signup note above) in case the payment resolved to neither email on file.
-    if ((key, YOM_TZOFE) in seen or (p1 and (p1, YOM_TZOFE) in seen) or (pe and (pe, YOM_TZOFE) in seen)
+    if (_family_seen(key, YOM_TZOFE) or (key, YOM_TZOFE) in seen or (p1 and (p1, YOM_TZOFE) in seen) or (pe and (pe, YOM_TZOFE) in seen)
             or (kids and all(k in paid_children_by_signup[YOM_TZOFE] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, YOM_TZOFE))
@@ -3929,7 +4473,7 @@ for trow in tetcamp_roster_rows:
     # A payment may have come in under either the parent's email or the registrant's own email -- check both
     # before treating this family as unpaid (same idea as the Yom Tzofe loop above). Also check by child name
     # (see paid_children_by_signup note above) in case the payment resolved to neither email on file.
-    if ((key, TET_CAMP) in seen or (p1 and (p1, TET_CAMP) in seen) or (pe and (pe, TET_CAMP) in seen)
+    if (_family_seen(key, TET_CAMP) or (key, TET_CAMP) in seen or (p1 and (p1, TET_CAMP) in seen) or (pe and (pe, TET_CAMP) in seen)
             or (kids and all(k in paid_children_by_signup[TET_CAMP] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, TET_CAMP))
@@ -3989,7 +4533,7 @@ for wrow in winter_camp_roster_rows:
     # (see paid_children_by_signup note above) in case the payment resolved to neither email on file -- this is
     # the case that was missing Nov 11-28, 2026 and generated phantom "Not yet paid" rows for Wiser/Maya,
     # Polak/Danielle, the Mellers, Gusel/Joshua+Jacob, Barel/Ziv, and Deutsch/Eden.
-    if ((key, WINTER_CAMP) in seen or (p1 and (p1, WINTER_CAMP) in seen) or (pe and (pe, WINTER_CAMP) in seen)
+    if (_family_seen(key, WINTER_CAMP) or (key, WINTER_CAMP) in seen or (p1 and (p1, WINTER_CAMP) in seen) or (pe and (pe, WINTER_CAMP) in seen)
             or (kids and all(k in paid_children_by_signup[WINTER_CAMP] for k in kids))):
         continue  # already has at least one payment logged
     seen.add((key, WINTER_CAMP))
@@ -4044,7 +4588,7 @@ for hrow in shachbag_roster_rows:
     # CAMPER's own personal address (set per child, so siblings each have a different one) rather than a shared
     # parent email, so the raw email on this specific roster row essentially never matched the email the actual
     # payment resolved to, even though that payment genuinely covered this same kid.
-    if (key, SHACHBAG_CAMP) in seen or (kids and all(k in paid_children_by_signup[SHACHBAG_CAMP] for k in kids)):
+    if _family_seen(key, SHACHBAG_CAMP) or (key, SHACHBAG_CAMP) in seen or (kids and all(k in paid_children_by_signup[SHACHBAG_CAMP] for k in kids)):
         continue  # already has at least one payment logged
     seen.add((key, SHACHBAG_CAMP))
     payer_name = hrow.get("Registered by Participant Name") or hrow["Participant Name"]
@@ -4080,9 +4624,9 @@ for s in scholarships:
         continue
     kids_list = s["kids"].split("; ") if s["kids"] else []
     aliases = _family_alias_emails(kids_list, ANNUAL)
-    if any((a, ANNUAL) in seen for a in aliases):
+    if any((a, ANNUAL) in seen for a in aliases) or any(_family_seen(a, ANNUAL) for a in aliases):
         continue  # already has at least one Annual payment logged
-    key = next(iter(aliases), None)
+    key = next(iter(sorted(aliases)), None)  # sorted (Dec 11, 2026) so the email shown doesn't change run to run
     if not key:
         continue
     seen.add((key, ANNUAL))
@@ -4121,7 +4665,7 @@ for _row in tx_rows:
     _signup = _row[2]
     if _signup == STORE:
         continue
-    _ckey = (_row[5], _signup)
+    _ckey = (_combo_email_for.get((_row[5], _signup), _row[5]), _signup)
     _gross_paid_by_combo[_ckey] += _row[3]
     _n_paid_by_combo[_ckey] += 1
 
@@ -4163,8 +4707,15 @@ for i, combo in enumerate(combos):
     ws.cell(row=rownum, column=2, value=combo["email"])
     ws.cell(row=rownum, column=3, value=combo["matched"])
     ws.cell(row=rownum, column=4, value=combo["signup"])
-    ws.cell(row=rownum, column=5, value=f"=COUNTIFS(Transactions!$F$3:$F${TX_LAST_ROW},B{rownum},Transactions!$C$3:$C${TX_LAST_ROW},D{rownum})")
     ckey = (combo["email"], combo["signup"])
+    # Every payer email counted on this row: the row's own (column B) plus any merged into it (see
+    # combo_extra_emails above). One COUNTIFS/SUMIFS term per email, added together.
+    _email_refs = [f"B{rownum}"] + ['"' + _x.replace('"', '""') + '"' for _x in combo_extra_emails.get(ckey, [])]
+    def _per_email(fn, value_col=None, _refs=_email_refs, _rn=rownum):
+        _vc = f"Transactions!${value_col}$3:${value_col}${TX_LAST_ROW}," if value_col else ""
+        return "=" + "+".join(f"{fn}({_vc}Transactions!$F$3:$F${TX_LAST_ROW},{_ref},Transactions!$C$3:$C${TX_LAST_ROW},D{_rn})"
+                               for _ref in _refs)
+    ws.cell(row=rownum, column=5, value=_per_email("COUNTIFS"))
     if ckey in confirmed_installments:
         install_cell = ws.cell(row=rownum, column=6, value=confirmed_installments[ckey])
         install_cell.fill = YELLOW_FILL
@@ -4173,8 +4724,8 @@ for i, combo in enumerate(combos):
         install_cell.fill = BLUE_FILL
     else:
         ws.cell(row=rownum, column=6, value=None)  # no fill -- nothing known or inferred for this row
-    ws.cell(row=rownum, column=7, value=f"=SUMIFS(Transactions!$N$3:$N${TX_LAST_ROW},Transactions!$F$3:$F${TX_LAST_ROW},B{rownum},Transactions!$C$3:$C${TX_LAST_ROW},D{rownum})")
-    ws.cell(row=rownum, column=8, value=f"=SUMIFS(Transactions!$M$3:$M${TX_LAST_ROW},Transactions!$F$3:$F${TX_LAST_ROW},B{rownum},Transactions!$C$3:$C${TX_LAST_ROW},D{rownum})")
+    ws.cell(row=rownum, column=7, value=_per_email("SUMIFS", "N"))
+    ws.cell(row=rownum, column=8, value=_per_email("SUMIFS", "M"))
     exp, note = expected_map.get(ckey, (None, "No clean match to known pricing -- please confirm the agreed total."))
     exp_cell = ws.cell(row=rownum, column=9, value=exp)
     exp_cell.fill = YELLOW_FILL
@@ -4190,16 +4741,24 @@ for i, combo in enumerate(combos):
                             else "Refund (withdrawal)" if wov["is_refund"] else "Adjusted (withdrawal)")
         ws.cell(row=rownum, column=11, value=status_override)
     else:
+        # Dec 11, 2026, per Michal's review: a family that has paid MORE than expected (by over $1 -- installment
+        # rounding leaves a cent or two) used to read "Paid in full", identical to an exact payment. It means a
+        # counted payment that shouldn't be, an Expected Total that's too low, an unrecorded donation, or a real
+        # overpayment -- all worth a look, so it gets its own status.
         ws.cell(row=rownum, column=11, value=(f'=IF(I{rownum}="","Enter expected total",'
+                                               f'IF(J{rownum}<-1,"Overpaid -- check",'
                                                f'IF(I{rownum}<=0,"Paid in full",'
                                                f'IF(G{rownum}=0,"Not yet paid",'
-                                               f'IF(J{rownum}<=0,"Paid in full","In progress (installment plan)"))))'))
+                                               f'IF(J{rownum}<=0,"Paid in full","In progress (installment plan)")))))'))
     if ckey in estimated_installments:
         note = (f"Estimated {estimated_installments[ckey]} total installments (blue cell) -- what's been paid so far "
                 f"divides evenly into the full agreed amount for that count; not confirmed by the family, just a "
                 f"pattern match. {note}")
     if wov:
         note = " | ".join(wov["notes"]) + (" " + note if note else "")
+    if combo_extra_emails.get(ckey):
+        note = ((note + " ") if note else "") + ("Also counts payments made from " + ", ".join(combo_extra_emails[ckey])
+                                                 + " (same family, different payer email).")
     ws.cell(row=rownum, column=12, value=note)
     for c in range(1, 13):
         cell = ws.cell(row=rownum, column=c)
@@ -4227,7 +4786,7 @@ ws.conditional_formatting.add(
 )
 ws.conditional_formatting.add(
     f"K3:K{last_row}",
-    FormulaRule(formula=[f'$K3="Enter expected total"'], fill=ORANGE_FILL)
+    FormulaRule(formula=[f'OR($K3="Enter expected total",$K3="Overpaid -- check")'], fill=ORANGE_FILL)
 )
 ws.conditional_formatting.add(
     f"K3:K{last_row}",
@@ -4545,12 +5104,16 @@ stat_box(ws, 9, "Total collected after fees (what actually lands in the account)
          f"=SUM(Transactions!$P$3:$P${TX_LAST_ROW})", CURRENCY, GREEN_FILL)
 stat_box(ws, 10, "Total expected (sum of Expected Total entered on Signups)",
          f"=SUM(Signups!$I$3:$I${SIGNUPS_LAST_ROW})", CURRENCY)
-stat_box(ws, 11, "Total outstanding / still owed (only where Expected Total is filled in)",
-         f"=SUM(Signups!$J$3:$J${SIGNUPS_LAST_ROW})", CURRENCY)
+# Dec 11, 2026, per Michal's review: was a plain SUM of every Remaining Balance, so rows that had paid more than
+# expected (negative balances) were netted against what other families still owe. Now counts positive balances only.
+stat_box(ws, 11, "Total still owed (families with a balance; overpaid rows not netted off)",
+         f'=SUMIF(Signups!$J$3:$J${SIGNUPS_LAST_ROW},">0")', CURRENCY)
 stat_box(ws, 12, "Transactions logged", f"=COUNTIF(Transactions!$A$3:$A${TX_LAST_ROW},\"<>\")", "0")
-stat_box(ws, 13, "Rows flagged for review on Transactions (roster match issues)",
+stat_box(ws, 13, "Rows flagged for review on Transactions (no roster match, or unrecognized description)",
          f"=COUNTIFS(Transactions!$A$3:$A${TX_LAST_ROW},\"<>\",Transactions!$K$3:$K${TX_LAST_ROW},\"<>OK\")", "0", ORANGE_FILL)
 
+stat_box(ws, 14, "Signups paid more than expected -- check (Status \"Overpaid -- check\" on Signups)",
+         f'=COUNTIF(Signups!$K$3:$K${SIGNUPS_LAST_ROW},"Overpaid -- check")', "0", ORANGE_FILL)
 ws["B15"] = "By signup status"
 ws["B15"].font = SECTION_FONT
 stat_box(ws, 16, "Signups paid in full", f'=COUNTIF(Signups!$K$3:$K${SIGNUPS_LAST_ROW},"Paid in full")', "0", GREEN_FILL)
