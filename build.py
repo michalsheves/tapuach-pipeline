@@ -448,9 +448,11 @@ lines = [
      "receipt email had gone out before it was cancelled. (3) OVERPAID: a Signups row paid more than $1 over its "
      "Expected Total now reads \"Overpaid -- check\" instead of \"Paid in full\", and the Dashboard's \"still owed\" adds "
      "up positive balances only. (4) REGULAR PRICING: an Annual family whose first charge was Sep 26, 2026 or later "
-     "is priced $790/$760/$730; earlier families stay Early Bird. (5) UNRECOGNIZED DESCRIPTIONS: a card payment "
+     "is priced $790/$760/$730; earlier families stay Early Bird. Late joiners are prorated: first charge Dec 1, "
+     "2026 or later is $580/$550/$520, and Mar 1, 2027 or later is $380/$350/$320. (5) UNRECOGNIZED DESCRIPTIONS: a card payment "
      "whose description matches no event and doesn't say Tapuach Store still sits under Store but is flagged on "
-     "Transactions. (6) RECONCILIATION now also lists receipts missing from Authorize.net's report, amount "
+     "Transactions, until Michal confirms what it was (the two Dec 2026 \"Goods or Services\" payments are parent "
+     "chaperone costs / background checks, and are noted as such instead of flagged). (6) RECONCILIATION now also lists receipts missing from Authorize.net's report, amount "
      "differences, voids, and receipt rows dropped for a malformed Transaction ID. (7) PAYOUTS: Payments Hub's "
      "batch volume is compared as reported -- the daily data shows it is already net of refunds and before the ~2% "
      "fee -- and a monthly deposits check was added; Payout by Event now uses actual month-to-date net deposits. "
@@ -491,15 +493,15 @@ for i, h in enumerate(headers):
 style_header(ws, 6, len(headers), start_col=2)
 rows = [
     ["Early Bird", "Through Sep 24, 2026", 740, 710, 680, 650],
-    ["Regular", "Sep 25, 2026 onward", 790, 760, 730, None],
+    ["Regular", "Sep 25 - Nov 30, 2026", 790, 760, 730, None],
 ]
 for i, row in enumerate(rows):
     body_row(ws, 7+i, row, len(row), start_col=2)
     for c in range(4, 8):
         ws.cell(row=7+i, column=c).number_format = CURRENCY
 ws["B10"] = ("Price is per family based on how many kids are on the Annual Membership, not per kid individually -- e.g. a family "
-             "with 2 kids registering Early Bird owes $740 + $710 = $1,450 total, not $740 x 2. All transactions logged so far "
-             "fall under Early Bird pricing (through Sep 24, 2026).")
+             "with 2 kids registering Early Bird owes $740 + $710 = $1,450 total, not $740 x 2. Late joiners pay a prorated "
+             "rate (per Michal, Dec 11, 2026): $580 / $550 / $520 from Dec 1, 2026, and $380 / $350 / $320 from Mar 1, 2027.")
 ws["B10"].font = SUB_FONT
 ws["B10"].alignment = Alignment(wrap_text=True)
 ws.merge_cells("B10:G11")
@@ -1421,6 +1423,17 @@ if os.path.exists(_AUTH_REPORT_PATH_EARLY):
             if _tid:
                 _report_action_by_txnid[_tid] = (_rr.get("Action Code") or "").strip().upper()
 void_notes = {}          # txn_id -> note for a charge Authorize.net reports as VOID (counted as $0)
+# Added Dec 11, 2026, per Michal: card payments keyed in with Authorize.net's generic "Goods or Services"
+# description that she has confirmed. They are parents paying their own costs for coming to chaperone at a
+# camp, plus their background checks -- not a signup fee and not merchandise. They stay in the Store bucket
+# (there is no other non-signup bucket, so no total moves) but are no longer flagged, and carry this note.
+# Keyed by Transaction ID on purpose: a NEW "Goods or Services" receipt is still flagged until confirmed.
+_CHAPERONE_NOTE = ("Parent chaperone costs / background check (per Michal, Dec 11, 2026) -- not a signup fee and "
+                   "not merchandise; counted with the Store total because there is no separate line for it.")
+KNOWN_OTHER_PAYMENTS = {
+    "81937211922": _CHAPERONE_NOTE,    # Yair Hogri, Dec 1, 2026, $100
+    "81940753822": _CHAPERONE_NOTE,  # David Brutman, Dec 3, 2026, $60
+}
 unrecognized_desc = {}   # txn_id -> raw description for a card payment that matched no known event or the Store
 
 def _parse_dt(s):
@@ -2347,7 +2360,9 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
         matched = ""
         flag = "OK"
         resolved_email[txn_id] = email.lower()
-        if txn_id in unrecognized_desc and txn_id not in void_notes:
+        if txn_id in KNOWN_OTHER_PAYMENTS:
+            alias_note = KNOWN_OTHER_PAYMENTS[txn_id]
+        elif txn_id in unrecognized_desc and txn_id not in void_notes:
             flag = "Unrecognized description -- check"
             alias_note = (f"Receipt description \"{unrecognized_desc[txn_id]}\" doesn't match any event or the "
                           f"Tapuach Store, so this is sitting under Store by default. Please confirm what it was for.")
@@ -3542,6 +3557,15 @@ SIBLING_TIERS_EARLYBIRD = [740, 710, 680, 650]  # 1st, 2nd, 3rd, 4th kid
 # No 4th-kid Regular price is listed, so a 4-kid Regular family is left for Michal to confirm.
 SIBLING_TIERS_REGULAR = [790, 760, 730]
 REGULAR_PRICING_FIRST_CHARGE = "2026-09-26"
+# Added Dec 11, 2026, per Michal: late joiners pay a prorated rate -- $580/$550/$520 "in December", then
+# $380/$350/$320 from March 1. Same rule as Regular: the tier is decided by the family's first Annual charge.
+# December is taken to start Dec 1, 2026 (the last Regular-priced first charge in the data is Nov 21, the
+# first prorated one Dec 11 -- 8 x $128.75 = $1,030 = $580+$550 less a $100 scholarship). No 4th-kid price
+# was given for either prorated tier, so a 4-kid family there is left for Michal to confirm.
+SIBLING_TIERS_PRORATED_DEC = [580, 550, 520]
+PRORATED_DEC_FIRST_CHARGE = "2026-12-01"
+SIBLING_TIERS_PRORATED_MAR = [380, 350, 320]
+PRORATED_MAR_FIRST_CHARGE = "2027-03-01"
 _first_annual_charge = {}  # any family email -> date of the family's earliest Annual charge
 for _tr in tx_rows:
     if _tr[2] == ANNUAL and _tr[3] > 0:
@@ -3551,6 +3575,10 @@ for _tr in tx_rows:
 
 def _annual_tiers(email):
     _first = _first_annual_charge.get((email or "").lower())
+    if _first and _first >= PRORATED_MAR_FIRST_CHARGE:
+        return SIBLING_TIERS_PRORATED_MAR, "Prorated (from Mar 1)"
+    if _first and _first >= PRORATED_DEC_FIRST_CHARGE:
+        return SIBLING_TIERS_PRORATED_DEC, "Prorated (from Dec 1)"
     if _first and _first >= REGULAR_PRICING_FIRST_CHARGE:
         return SIBLING_TIERS_REGULAR, "Regular"
     return SIBLING_TIERS_EARLYBIRD, "Early Bird"
@@ -3568,8 +3596,12 @@ def sibling_note(email, paid_note_suffix=""):
     total = annual_family_total(email)
     _tiers, _label = _annual_tiers(email)
     tiers = "+".join(f"${t}" for t in _tiers[:n])
-    _why = (f" (first Annual charge {_first_annual_charge[email.lower()]}, after the Sep 25 switch)"
-            if _label == "Regular" else "")
+    if _label == "Regular":
+        _why = f" (first Annual charge {_first_annual_charge[email.lower()]}, after the Sep 25 switch)"
+    elif _label.startswith("Prorated"):
+        _why = f" (first Annual charge {_first_annual_charge[email.lower()]}; late-joiner rate, per Michal, Dec 11, 2026)"
+    else:
+        _why = ""
     return f"{n} kid(s) on file -- {_label} sibling pricing{_why} {tiers} = ${total}." + paid_note_suffix
 
 def seminar_note(email, paid_note_suffix=""):
