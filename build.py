@@ -1524,6 +1524,9 @@ for _path in sorted(glob.glob(_STORE_ORDERS_GLOB)):
 
 _seen_store_msg_id = set()
 _store_order_parsed = []
+_store_order_rows_by_txn = {}  # txn_id -> the parsed row tuple, so a later pass can read buyer_name/buyer_email
+                                 # without re-parsing (see the buyer-match check after every roster lookup exists,
+                                 # below name_to_shachbag_family_key).
 for _sr in _raw_store_orders:
     _msg_id = (_sr.get("gmail_msg_id") or "").strip()
     if not _msg_id or _msg_id in _seen_store_msg_id:
@@ -1551,19 +1554,14 @@ for _sr in _raw_store_orders:
     _donation_match = _STORE_DONATION_RE.match(_item)
     if _donation_match:
         store_order_donations[_txn_id] = float(_donation_match.group(1))
-    if _participant:
-        _pkey = _participant.strip().lower()
-        if _pkey not in _annual_first_last_lookup and _pkey not in _seminar_first_last_lookup:
-            store_order_notes[_txn_id] = (f"Store order \"For: {_participant}\" doesn't match anyone on the Annual or "
-                                           f"Seminar Roster by name -- could be a typo, or a participant not yet on either "
-                                           f"roster; worth a quick check.")
+    # NOTE: whether to flag "For: {_participant}" as unmatched is decided in a second pass further down (see
+    # "Store order participant-match check, part 2" below name_to_shachbag_family_key) -- that needs every
+    # roster's name/email lookup built first, which isn't all available yet at this point in the file.
     _invoice_display = f"Order #{_order_ref}" if _order_ref else "Order (unnumbered)"
     _s_row = (_s_dt.strftime("%Y-%m-%d"), _s_dt.strftime("%I:%M %p"), STORE, _s_amount,
               _buyer_name, _buyer_email, "Venmo", _invoice_display, _txn_id)
     _store_order_parsed.append((_s_dt, _s_row))
-if _store_order_parsed:
-    print("new-storefront orders loaded:", len(_store_order_parsed), "| unmatched participant name:",
-          sum(1 for _txn_id in store_order_notes))
+    _store_order_rows_by_txn[_txn_id] = _s_row
 
 _parsed_tx = sorted(_parsed_tx + _venmo_parsed + _store_order_parsed, key=lambda x: x[0])
 
@@ -1808,6 +1806,52 @@ for hrow in shachbag_roster_rows:
 for ec_nm, _fams in _shachbag_ec_families.items():
     if len(_fams) == 1:
         name_to_shachbag_family_key.setdefault(ec_nm, next(iter(_fams)))
+
+# Store order participant-match check, part 2 -- added Dec 11, 2026, per Michal. The original check (see
+# store_order_notes above, in the storefront-order parsing loop) only tested the order's "For: <name>" field
+# against the Annual and Seminar Rosters' CHILD names, and had nothing at all for the common case Michal
+# flagged: a store order that simply carries the BUYER's own name/email, for a participant who isn't on any
+# roster this season -- e.g. Michal Sheves (michaleet@gmail.com, on the Shachbag Camp roster for her child
+# Rotem) ordering merchandise "For: Tal" (another of her kids, not registered for any camp this season), or
+# Dikla Yerushalmi (diklaisaac@yahoo.com, on the Shachbag Camp roster for Jonathan) ordering for a sibling not
+# on any roster. Per Michal: "not all store order must have a matching participant... some will just carry the
+# parent name/email, you can treat those as matches too and flag only ones that don't match at all."
+#
+# So this ALSO treats an order as matched (no flag) whenever the BUYER -- not just the named participant --
+# resolves to ANY known family, by email or by name, across EVERY roster (Annual, Seminar, Yom Tzofe, Tet Camp,
+# Winter Camp, Shachbag Camp -- the original check only covered the first two). Only an order where NEITHER the
+# participant name NOR the buyer matches anything, anywhere, gets flagged now. This runs here (after every
+# roster's name/email lookup is built) rather than inside the parsing loop above, since most of those lookups
+# don't exist yet at that earlier point in the file.
+for _txn_id, (_store_item_display, _participant, _store_grade) in store_item_info.items():
+    if not _participant:
+        continue  # no participant named on this order at all -- nothing to check, never flagged
+    _pkey = _participant.strip().lower()
+    if _pkey in _annual_first_last_lookup or _pkey in _seminar_first_last_lookup:
+        continue  # the participant's own name matches a roster child directly -- clearly matched
+    _store_row = _store_order_rows_by_txn.get(_txn_id)
+    if _store_row is None:
+        continue
+    _store_buyer_name_key = (_store_row[4] or "").strip().lower()
+    _store_buyer_email_key = (_store_row[5] or "").strip().lower()
+    _buyer_matches_email = bool(_store_buyer_email_key) and (
+        _store_buyer_email_key in email_to_kids or _store_buyer_email_key in email_to_seminar_kids
+        or _store_buyer_email_key in email_to_yomtzofe_kids or _store_buyer_email_key in email_to_tetcamp_kids
+        or _store_buyer_email_key in email_to_winter_camp_kids or _store_buyer_email_key in email_to_shachbag_kids)
+    _buyer_matches_name = bool(_store_buyer_name_key) and (
+        _store_buyer_name_key in name_to_family_key or _store_buyer_name_key in name_to_seminar_family_key
+        or _store_buyer_name_key in name_to_yomtzofe_family_key or _store_buyer_name_key in name_to_tetcamp_family_key
+        or _store_buyer_name_key in name_to_winter_camp_family_key or _store_buyer_name_key in name_to_shachbag_family_key)
+    if _buyer_matches_email or _buyer_matches_name:
+        continue  # the BUYER is a known family, even though this specific participant isn't on any roster --
+                  # per Michal, treat this as a match too (e.g. a younger/not-yet-registered sibling)
+    store_order_notes[_txn_id] = (f"Store order \"For: {_participant}\" doesn't match anyone on any roster by name, "
+                                   f"and the buyer ({_store_row[4] or _store_row[5]}) doesn't match a known family "
+                                   f"either -- could be a typo, or a genuinely new/unregistered participant; worth "
+                                   f"a quick check.")
+if _store_order_parsed:
+    print("new-storefront orders loaded:", len(_store_order_parsed), "| unmatched participant name:",
+          sum(1 for _txn_id in store_order_notes))
 
 def dedupe(seq):
     seen = set(); out = []
