@@ -451,8 +451,10 @@ lines = [
      "is priced $790/$760/$730; earlier families stay Early Bird. Late joiners are prorated: first charge Dec 1, "
      "2026 or later is $580/$550/$520, and Mar 1, 2027 or later is $380/$350/$320. (5) UNRECOGNIZED DESCRIPTIONS: a card payment "
      "whose description matches no event and doesn't say Tapuach Store still sits under Store but is flagged on "
-     "Transactions, until Michal confirms what it was (the two Dec 2026 \"Goods or Services\" payments are parent "
-     "chaperone costs / background checks, and are noted as such instead of flagged). (6) RECONCILIATION now also lists receipts missing from Authorize.net's report, amount "
+     "Transactions, until Michal confirms what it was. The two Dec 2026 \"Goods or Services\" payments are parent "
+     "chaperone costs / background checks for Winter Camp: they count toward Winter Camp's collected total and "
+     "Payout by Event column, are shown separately as an \"of which\" line on the Dashboard and Payout by Event "
+     "(like donations), and never count toward a family's own signup balance. (6) RECONCILIATION now also lists receipts missing from Authorize.net's report, amount "
      "differences, voids, and receipt rows dropped for a malformed Transaction ID. (7) PAYOUTS: Payments Hub's "
      "batch volume is compared as reported -- the daily data shows it is already net of refunds and before the ~2% "
      "fee -- and a monthly deposits check was added; Payout by Event now uses actual month-to-date net deposits. "
@@ -1424,16 +1426,25 @@ if os.path.exists(_AUTH_REPORT_PATH_EARLY):
                 _report_action_by_txnid[_tid] = (_rr.get("Action Code") or "").strip().upper()
 void_notes = {}          # txn_id -> note for a charge Authorize.net reports as VOID (counted as $0)
 # Added Dec 11, 2026, per Michal: card payments keyed in with Authorize.net's generic "Goods or Services"
-# description that she has confirmed. They are parents paying their own costs for coming to chaperone at a
-# camp, plus their background checks -- not a signup fee and not merchandise. They stay in the Store bucket
-# (there is no other non-signup bucket, so no total moves) but are no longer flagged, and carry this note.
-# Keyed by Transaction ID on purpose: a NEW "Goods or Services" receipt is still flagged until confirmed.
-_CHAPERONE_NOTE = ("Parent chaperone costs / background check (per Michal, Dec 11, 2026) -- not a signup fee and "
-                   "not merchandise; counted with the Store total because there is no separate line for it.")
-KNOWN_OTHER_PAYMENTS = {
-    "81937211922": _CHAPERONE_NOTE,    # Yair Hogri, Dec 1, 2026, $100
-    "81940753822": _CHAPERONE_NOTE,  # David Brutman, Dec 3, 2026, $60
+# description that she has confirmed are parents paying their own costs for coming to chaperone at a camp, plus
+# their background checks. Not a signup fee and not merchandise. Handled "like donations" (her choice): the
+# money counts toward the camp it was for (Dashboard by-signup-type lines, Payout by Event), and is ALSO shown
+# on its own "Chaperone costs / background checks" line/column as a subset. It never counts toward a family's
+# own signup balance: on Transactions the row's Signup is the camp's chaperone label below, not the camp's
+# signup string, so Signups' formulas (exact match on the signup string) don't pick it up.
+# Keyed by Transaction ID on purpose: a NEW "Goods or Services" receipt is still flagged until Michal says what
+# it was for -- then add its Transaction ID here with the event it belongs to.
+CHAPERONE_PAYMENTS = {
+    "81937211922": WINTER_CAMP,  # Yair Hogri, Dec 1, 2026, $100
+    "81940753822": WINTER_CAMP,  # David Brutman, Dec 3, 2026, $60
 }
+CHAPERONE_SUFFIX = " -- chaperone costs / background check"
+CHAPERONE_LABEL = {_ev: _ev + CHAPERONE_SUFFIX
+                   for _ev in (ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP)}
+CHAPERONE_EVENT_OF = {_lbl: _ev for _ev, _lbl in CHAPERONE_LABEL.items()}
+_CHAPERONE_NOTE = ("Parent chaperone costs / background check (per Michal, Dec 11, 2026) -- not a signup fee: "
+                   "counted in this camp's collected total and on the Dashboard's chaperone line, not toward the "
+                   "family's own signup balance.")
 unrecognized_desc = {}   # txn_id -> raw description for a card payment that matched no known event or the Store
 
 def _parse_dt(s):
@@ -1463,6 +1474,8 @@ for _r in _dedup_tx:
                  (TET_CAMP if TET_CAMP in _desc else
                   (WINTER_CAMP if WINTER_CAMP in _desc else
                    (SHACHBAG_CAMP if SHACHBAG_CAMP in _desc else STORE))))))
+    if _r["txnid"].strip() in CHAPERONE_PAYMENTS:
+        _signup = CHAPERONE_LABEL[CHAPERONE_PAYMENTS[_r["txnid"].strip()]]
     _amount = float(_r["amount"])
     if _r["txtype"].strip() == "Credit":
         _amount = -_amount
@@ -2356,13 +2369,16 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
     # every payer-name lookup below (roster alias_map fallback AND the Withdrawals suppression check), so the two
     # can never drift out of sync.
     _payer_name_key = KNOWN_PAYER_NAME_ALIASES.get(name.strip().lower(), name.strip().lower())
-    if signup == STORE:
+    if signup in CHAPERONE_EVENT_OF:
         matched = ""
         flag = "OK"
         resolved_email[txn_id] = email.lower()
-        if txn_id in KNOWN_OTHER_PAYMENTS:
-            alias_note = KNOWN_OTHER_PAYMENTS[txn_id]
-        elif txn_id in unrecognized_desc and txn_id not in void_notes:
+        alias_note = _CHAPERONE_NOTE
+    elif signup == STORE:
+        matched = ""
+        flag = "OK"
+        resolved_email[txn_id] = email.lower()
+        if txn_id in unrecognized_desc and txn_id not in void_notes:
             flag = "Unrecognized description -- check"
             alias_note = (f"Receipt description \"{unrecognized_desc[txn_id]}\" doesn't match any event or the "
                           f"Tapuach Store, so this is sitting under Store by default. Please confirm what it was for.")
@@ -3258,6 +3274,9 @@ _settled_by_event_month = defaultdict(float)  # (event, (year, month)) -> $
 # actually settled show up here -- same reasoning as the rest of this sheet's scope note. Also netted of the ~2%
 # fee, same as the settled totals above, so it stays a true subset of them.
 _donations_settled_by_month = defaultdict(float)  # (year, month) -> $
+# Settled chaperone costs / background checks per month (added Dec 11, 2026, per Michal) -- same idea as the
+# donations subset: already inside the camp's own Settled column (see CHAPERONE_PAYMENTS), shown separately too.
+_chaperone_settled_by_month = defaultdict(float)  # (year, month) -> $
 _pbe_months = set()
 if recon_available:
     for _rr in _report_rows:
@@ -3274,9 +3293,12 @@ if recon_available:
         _samt = _settled_amount_net_of_fee(_rr)
         _event = _classify_desc_pbe(_rr.get("Invoice Description", ""))
         _month_key = (_sdate.year, _sdate.month)
+        _tid_pbe = (_rr.get("Transaction ID") or "").strip()
+        if _tid_pbe in CHAPERONE_PAYMENTS:
+            _event = CHAPERONE_PAYMENTS[_tid_pbe]
+            _chaperone_settled_by_month[_month_key] += _samt
         _settled_by_event_month[(_event, _month_key)] += _samt
         _pbe_months.add(_month_key)
-        _tid_pbe = (_rr.get("Transaction ID") or "").strip()
         _donation_amt_pbe = donations_map.get(_tid_pbe)
         if _donation_amt_pbe:
             _donations_settled_by_month[_month_key] += _donation_amt_pbe * (1 - AUTHNET_FEE_RATE)
@@ -3319,11 +3341,13 @@ pbe_rows = []  # one row per month: cumulative figures as of that month's end (o
 _cum_settled_by_event_pbe = defaultdict(float)
 _cum_batch_pbe = 0.0
 _cum_donations_pbe = 0.0
+_cum_chaperone_pbe = 0.0
 for _mk in _pbe_sorted_months:
     for _event in _EVENT_ORDER_PBE:
         _cum_settled_by_event_pbe[_event] += _settled_by_event_month.get((_event, _mk), 0.0)
     _cum_batch_pbe += _batch_by_month.get(_mk, 0.0)
     _cum_donations_pbe += _donations_settled_by_month.get(_mk, 0.0)
+    _cum_chaperone_pbe += _chaperone_settled_by_month.get(_mk, 0.0)
     _cum_settled_total_pbe = sum(_cum_settled_by_event_pbe.values())
     _ratio_pbe = (_cum_batch_pbe / _cum_settled_total_pbe) if _cum_settled_total_pbe else None
     _est_pbe = {}
@@ -3331,7 +3355,7 @@ for _mk in _pbe_sorted_months:
         _est_pbe[_event] = (_cum_settled_by_event_pbe[_event] * _ratio_pbe) if _ratio_pbe is not None else None
     _month_label = _dt(_mk[0], _mk[1], 1).strftime("%B %Y")
     pbe_rows.append((_month_label, dict(_cum_settled_by_event_pbe), _cum_settled_total_pbe, _cum_batch_pbe,
-                      _ratio_pbe, _est_pbe, _cum_donations_pbe))
+                      _ratio_pbe, _est_pbe, _cum_donations_pbe, _cum_chaperone_pbe))
 
 ws = wb.create_sheet("Payout by Event")
 _pbe_summary = (
@@ -3370,12 +3394,13 @@ headers = ["Month", "Cumulative Settled -- Annual Membership", "Cumulative Settl
            "Cumulative Actual Bank Payout (Payments Hub month-to-date net deposits)", "Allocation Ratio (Payout / Settled)",
            "Est. Payout -- Annual Membership", "Est. Payout -- Opening Seminar", "Est. Payout -- Yom Tzofe",
            "Est. Payout -- Tet Camp", "Est. Payout -- Winter Camp", "Est. Payout -- Shachbag Camp",
-           "Est. Payout -- Tapuach Store"]
+           "Est. Payout -- Tapuach Store",
+           "Cumulative Chaperone costs / background checks (subset of the camp columns -- added Dec 11, 2026, per Michal)"]
 for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
 style_header(ws, 2, len(headers), start_col=1)
 
-for i, (_month_label, _cum_settled, _cum_settled_total, _cum_batch_val, _ratio, _est, _cum_donations) in enumerate(pbe_rows):
+for i, (_month_label, _cum_settled, _cum_settled_total, _cum_batch_val, _ratio, _est, _cum_donations, _cum_chaperone) in enumerate(pbe_rows):
     rownum = 3 + i
     vals = [
         _month_label,
@@ -3391,9 +3416,10 @@ for i, (_month_label, _cum_settled, _cum_settled_total, _cum_batch_val, _ratio, 
         _est[WINTER_CAMP] if _est[WINTER_CAMP] is not None else "--",
         _est[SHACHBAG_CAMP] if _est[SHACHBAG_CAMP] is not None else "--",
         _est[STORE] if _est[STORE] is not None else "--",
+        _cum_chaperone,
     ]
     body_row(ws, rownum, vals, len(vals), start_col=1)
-    for col in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19):
+    for col in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20):
         c = ws.cell(row=rownum, column=col)
         if isinstance(c.value, (int, float)):
             c.number_format = CURRENCY
@@ -3408,7 +3434,7 @@ if not pbe_rows:
     last_row = 3
 
 ws.freeze_panes = "A3"
-ws.auto_filter.ref = f"A2:S{max(last_row, 2)}"
+ws.auto_filter.ref = f"A2:T{max(last_row, 2)}"
 
 # --- Month-over-month breakdown (added Sep 11, 2026, per Michal) --------------------------------------------
 # Same underlying event classification/scope as the cumulative table above, but TRANSPOSED (one column per
@@ -3439,6 +3465,8 @@ if pbe_rows:
         ("Total Settled", lambda _mk: sum(_settled_by_event_month.get((_e, _mk), 0.0) for _e in _EVENT_ORDER_PBE)),
         ("Donations (subset of Total Settled above -- added Nov 19, 2026, per Michal)",
          lambda _mk: _donations_settled_by_month.get(_mk, 0.0)),
+        ("Chaperone costs / background checks (subset of the camp rows above -- added Dec 11, 2026, per Michal)",
+         lambda _mk: _chaperone_settled_by_month.get(_mk, 0.0)),
         ("Total Actual Bank Payout", lambda _mk: _batch_by_month.get(_mk, 0.0)),
     ]
     for j, (_label, _fn) in enumerate(mom_row_defs):
@@ -3455,7 +3483,7 @@ if pbe_rows:
 else:
     mom_last_row = last_row
 
-autofit(ws, [26, 16] + [20] * max(len(_pbe_sorted_months), 9))
+autofit(ws, [26, 16] + [20] * max(len(_pbe_sorted_months), 18))
 
 wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 print("payout-by-event months:", len(pbe_rows), "| month-over-month table rows:", (mom_last_row - (last_row + 3)) if pbe_rows else 0)
@@ -3559,8 +3587,8 @@ SIBLING_TIERS_REGULAR = [790, 760, 730]
 REGULAR_PRICING_FIRST_CHARGE = "2026-09-26"
 # Added Dec 11, 2026, per Michal: late joiners pay a prorated rate -- $580/$550/$520 "in December", then
 # $380/$350/$320 from March 1. Same rule as Regular: the tier is decided by the family's first Annual charge.
-# December is taken to start Dec 1, 2026 (the last Regular-priced first charge in the data is Nov 21, the
-# first prorated one Dec 11 -- 8 x $128.75 = $1,030 = $580+$550 less a $100 scholarship). No 4th-kid price
+# Confirmed by Michal the same day: the first prorated rate runs Dec 1, 2026 through the last day of February
+# (the first prorated charge in the data is Dec 11 -- 8 x $128.75 = $1,030 = $580+$550 less a $100 scholarship). No 4th-kid price
 # was given for either prorated tier, so a 4-kid family there is left for Michal to confirm.
 SIBLING_TIERS_PRORATED_DEC = [580, 550, 520]
 PRORATED_DEC_FIRST_CHARGE = "2026-12-01"
@@ -4275,7 +4303,7 @@ _combo_by_family = {}                    # (any family email, signup) -> row ema
 _combo_by_name = {}                      # (payer name, signup) -> row email -- only for payers on no roster
 for row in tx_rows:
     signup = row[2]
-    if signup == STORE:
+    if signup == STORE or signup in CHAPERONE_EVENT_OF:
         continue  # not a signup fee -- shown on Transactions, not tracked on Signups
     email = row[5]
     # The roster email actually used to match this payment to a family (may differ from the payer's raw email
@@ -4695,7 +4723,7 @@ _gross_paid_by_combo = defaultdict(float)  # (raw payer email, signup) -> total 
 _n_paid_by_combo = defaultdict(int)
 for _row in tx_rows:
     _signup = _row[2]
-    if _signup == STORE:
+    if _signup == STORE or _signup in CHAPERONE_EVENT_OF:
         continue
     _ckey = (_combo_email_for.get((_row[5], _signup), _row[5]), _signup)
     _gross_paid_by_combo[_ckey] += _row[3]
@@ -5159,34 +5187,48 @@ stat_box(ws, 20, "Signups with a withdrawal (refund/adjust -- see Withdrawals ta
 
 ws["B21"] = "By signup type -- original payment / after Authorize.net fee"
 ws["B21"].font = SECTION_FONT
+
+def _sumif_c(label, col):
+    return f'SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{label}",Transactions!${col}$3:${col}${TX_LAST_ROW})'
+
+def _collected_formula(event, col):
+    """An event's collected total: its signup payments plus chaperone costs / background checks paid for it
+    (added Dec 11, 2026, per Michal -- see CHAPERONE_PAYMENTS)."""
+    return "=" + _sumif_c(event, col) + "+" + _sumif_c(CHAPERONE_LABEL[event], col)
+
 stat_box(ws, 22, "Annual Membership -- collected so far (original)",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{ANNUAL}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(ANNUAL, "D"), CURRENCY)
 stat_box(ws, 23, "Annual Membership -- after fee",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{ANNUAL}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(ANNUAL, "P"), CURRENCY)
 stat_box(ws, 24, "Opening Seminar -- collected so far (original)",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{SEMINAR}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(SEMINAR, "D"), CURRENCY)
 stat_box(ws, 25, "Opening Seminar -- after fee",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{SEMINAR}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(SEMINAR, "P"), CURRENCY)
 stat_box(ws, 26, "Yom Tzofe -- collected so far (original)",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{YOM_TZOFE}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(YOM_TZOFE, "D"), CURRENCY)
 stat_box(ws, 27, "Yom Tzofe -- after fee",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{YOM_TZOFE}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(YOM_TZOFE, "P"), CURRENCY)
 stat_box(ws, 28, "Tet Camp -- collected so far (original)",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{TET_CAMP}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(TET_CAMP, "D"), CURRENCY)
 stat_box(ws, 29, "Tet Camp -- after fee",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{TET_CAMP}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(TET_CAMP, "P"), CURRENCY)
 stat_box(ws, 30, "Winter Camp -- collected so far (original)",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{WINTER_CAMP}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(WINTER_CAMP, "D"), CURRENCY)
 stat_box(ws, 31, "Winter Camp -- after fee",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{WINTER_CAMP}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(WINTER_CAMP, "P"), CURRENCY)
 stat_box(ws, 32, "Shachbag Camp -- collected so far (original)",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{SHACHBAG_CAMP}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(SHACHBAG_CAMP, "D"), CURRENCY)
 stat_box(ws, 33, "Shachbag Camp -- after fee",
-         f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{SHACHBAG_CAMP}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+         _collected_formula(SHACHBAG_CAMP, "P"), CURRENCY)
 stat_box(ws, 34, "Tapuach Store -- collected so far (see Store Purchases tab, original)",
          f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{STORE}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
 stat_box(ws, 35, "Tapuach Store -- after fee",
          f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{STORE}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
+# Added Dec 11, 2026, per Michal: parents' chaperone costs / background checks, shown "like donations" -- a
+# subset already counted inside the camp lines above (and in Total collected), not extra money. Rows below this
+# one shifted +1 to make room.
+stat_box(ws, 36, "Of which, chaperone costs / background checks (already counted in the camp lines above)",
+         "=" + "+".join(_sumif_c(_lbl, "D") for _lbl in CHAPERONE_LABEL.values()), CURRENCY)
 
 # Added Oct 15, 2026, per Michal ("can you add the refunds to the dashboard"). Row 38 is the authoritative total --
 # every Authorize.net Credit (refund) transaction is logged on the Transactions tab as a negative Amount (see
@@ -5196,20 +5238,24 @@ stat_box(ws, 35, "Tapuach Store -- after fee",
 # only withdrawals Michal has actually logged with a confirmed Authorize.net credit -- it can be smaller than row 38
 # if a refund was issued but hasn't been logged as a withdrawal yet (or larger would indicate a data problem). Row 40
 # is just a count, for a quick sense of volume. (Rows shifted +2 on Nov 3, 2026 to make room for the new Tet Camp
-# stat boxes above, +2 again on Nov 11, 2026 for Winter Camp, and +2 again on Nov 18, 2026 for Shachbag Camp.)
-ws["B37"] = "Refunds (Authorize.net credits)"
-ws["B37"].font = SECTION_FONT
-stat_box(ws, 38, "Total refunded to date (all Authorize.net credits on Transactions)",
+# stat boxes above, +2 again on Nov 11, 2026 for Winter Camp, and +2 again on Nov 18, 2026 for Shachbag Camp.
+# Shifted +1 more on Dec 11, 2026 for the chaperone line -- the row numbers in this comment are the old ones;
+# the refunds section now sits on rows 38-41 and the note on row 43.)
+ws["B38"] = "Refunds (Authorize.net credits)"
+ws["B38"].font = SECTION_FONT
+stat_box(ws, 39, "Total refunded to date (all Authorize.net credits on Transactions)",
          f'=-SUMIF(Transactions!$D$3:$D${TX_LAST_ROW},"<0")', CURRENCY)
-stat_box(ws, 39, "Of which, confirmed via a logged withdrawal (see Withdrawals tab)",
+stat_box(ws, 40, "Of which, confirmed via a logged withdrawal (see Withdrawals tab)",
          f'=SUM(Withdrawals!$H$3:$H${WITHDRAWALS_LAST_ROW})', CURRENCY)
-stat_box(ws, 40, "Refund (credit) transactions logged",
+stat_box(ws, 41, "Refund (credit) transactions logged",
          f'=COUNTIF(Transactions!$D$3:$D${TX_LAST_ROW},"<0")', "0")
 
-ws["B42"] = ("Note: the $1.00 verification charge from Aug 10 is included in \"Total collected\" (it's negligible) but excluded from "
+ws["B43"] = ("Note: the $1.00 verification charge from Aug 10 is included in \"Total collected\" (it's negligible) but excluded from "
              "the by-signup-type totals' underlying pricing assumptions. \"Total collected\" and the by-signup-type totals include "
              "Donation Add-ons; Signups' Total Paid and this Dashboard's Total expected/outstanding do not. Tapuach Store purchases are "
-             "included in \"Total collected\" but not in Total expected/outstanding, since they're not a signup fee. \"Not yet paid\" "
+             "included in \"Total collected\" but not in Total expected/outstanding, since they're not a signup fee. The same goes for "
+             "parents' chaperone costs / background checks: counted in Total collected and in the camp they were for, never "
+             "toward a family's own signup balance. \"Not yet paid\" "
              "rows come from cross-checking the Seminar Roster / Yom Tzofe Roster tabs against Transactions -- the same check hasn't "
              "been run for Annual Membership yet. Authorize.net fees (added Aug 30, 2026, per Michal) are computed as 2% of each "
              "transaction's gross Amount on the Transactions tab (column O), with 0 fee on refunds/credits; \"Total expected\"/\"Total "
@@ -5218,10 +5264,10 @@ ws["B42"] = ("Note: the $1.00 verification charge from Aug 10 is included in \"T
              "reason the Payouts and Payout by Event tabs now subtract that day's refunds from Payments Hub's gross \"Total Batch "
              "Volume\" before comparing it to Authorize.net's settled totals, which are already net of refunds -- see those tabs' own "
              "notes. See Read Me for details.")
-ws["B42"].font = SUB_FONT
-ws["B42"].alignment = Alignment(wrap_text=True)
-ws.merge_cells("B42:F45")
-ws.row_dimensions[42].height = 110
+ws["B43"].font = SUB_FONT
+ws["B43"].alignment = Alignment(wrap_text=True)
+ws.merge_cells("B43:F46")
+ws.row_dimensions[43].height = 110
 
 autofit(ws, [3, 55, 3, 3, 16])
 ws.sheet_view.showGridLines = False
