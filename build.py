@@ -463,6 +463,21 @@ lines = [
      "registration; a charge described as \"Yearly registration missing installment payment\" is Annual Membership; "
      "and a payment from a different email than the family's first one (the other parent, or a mistyped address) is "
      "counted on the family's existing Signups row instead of starting a second row.", "body"),
+    ("Added Dec 16, 2026, per Michal: DONORPERFECT DONATIONS AND THE GRADE COMPETITION. Donations made through Tzofim "
+     "North America's DonorPerfect page (thank-you emails from thank-you@donorperfect-mail.com) are now listed on the "
+     "Donations tab, Source = DonorPerfect. They go through Tzofim North America, not the shevet's own Authorize.net "
+     "account, so they are deliberately NOT on Transactions, the Dashboard's collected totals, Reconciliation or "
+     "Payouts. The amount shown is the full charge (the gift plus its \"Help Us Cover Costs\" add-on). The donor is "
+     "matched to a roster family by email, then by name (as a listed parent, an earlier payer, or an emergency "
+     "contact). For the grade competition (from Dec 16, 2026) the group "
+     "comes from the email's Tribute Name, in English or Hebrew: Tapuchonim/תפוחונים 2nd, Negev/נגב 3rd, Hermon/חרמון "
+     "4th, Nachal/נחל 5th, Eilat/אילת 6th, Sufa/סופה 7th, Carmel/כרמל 8th, Sela/סלע 9th, Shachbag/שכבג 10th-12th. "
+     "English spellings are matched loosely, Hebrew ones exactly. A tribute naming several groups counts once for "
+     "each and its money is split evenly; a competition donation whose tribute names no group shows \"Not recognized "
+     "-- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
+     "would be counted for the group -- the Tribute Name column is there to check. The summary by group (donations, "
+     "money, kids on the Annual Roster) sits to the right of the list on the Donations tab. DonorPerfect donations "
+     "from before the competition are listed with no group and are not in the summary.", "body"),
 ]
 r = 5
 for text, kind in lines:
@@ -5012,6 +5027,8 @@ print("withdrawal tab rows:", len(withdrawals_tab_rows))
 # =========================================================================
 # SHEET: Donations
 # =========================================================================
+DONATION_SOURCE_ADDON = "Signup add-on"
+
 def _roster_identity(key, event):
     """(parent name, roster email) for whichever Roster / Seminar Roster parent this canonical family email
     belongs to -- used so the Donations tab credits the parent as recorded on the roster, not just whichever name/
@@ -5035,7 +5052,252 @@ for row in tx_rows:
     signup = row[2]
     lookup_key = resolved_email.get(txn_id, row[5])
     p_name, p_email = _roster_identity(lookup_key, signup)
-    donation_rows.append([p_name, p_email, EVENT_LABEL.get(signup, signup), amt, row[0], row[9]])
+    donation_rows.append([p_name, p_email, EVENT_LABEL.get(signup, signup), amt, row[0], row[9],
+                          "", "", DONATION_SOURCE_ADDON, ""])
+
+# -------------------------------------------------------------------------
+# DonorPerfect donations + the grade competition (added Dec 16, 2026, per Michal)
+# -------------------------------------------------------------------------
+# Donations made through Tzofim North America's DonorPerfect page arrive as "Thank you for supporting Tzofim
+# Shevet Tapuach" emails from thank-you@donorperfect-mail.com. The daily run parses each into
+# data/donorperfect_*.csv (one row per email, deduped here by Gmail message ID -- never by content: the same
+# parent gave $50 twice within seven minutes on day one, to two different groups). This money goes through
+# Tzofim North America, NOT through the shevet's Authorize.net account, so these rows are listed on the Donations
+# tab only -- never on Transactions, the Dashboard's collected totals, Reconciliation or Payouts.
+#
+# Grade competition (started Dec 16, 2026): the donor names a grade group in the email's "Tribute Name" field,
+# in English or Hebrew. Per Michal:
+#   - the amount that counts is the full charge (the gift plus its "Help Us Cover Costs" add-on);
+#   - a tribute naming several groups counts as one donation for EACH of them, with the money split evenly
+#     between them so nothing is counted twice;
+#   - DonorPerfect donations from before the competition are listed too, with no group, and stay out of the
+#     group summary.
+import unicodedata
+DONORPERFECT_GLOB = os.path.join(DATA_DIR, "donorperfect_*.csv")
+COMPETITION_START = "2026-12-16"
+DONATION_SOURCE_DP = "DonorPerfect"
+DP_GROUP_UNRECOGNIZED = "Not recognized -- check"
+# (group, Hebrew name, grade label, grades, English spellings, Hebrew spellings, phrases) -- per Michal's list.
+# English spellings are matched loosely (transliterations vary); Hebrew ones exactly, after dropping
+# punctuation/niqqud and a leading ל/ב/ה/ו/מ/ש/כ, because a one-letter slip in a short Hebrew word is usually
+# a different word or a child's name (אילת / אילן, סופה / סופי).
+GRADE_GROUPS = [
+    ("Tapuchonim", "תפוחונים", "2nd", (2,), ("tapuchonim", "tapuhonim", "tapuchon"), ("תפוחונים", "תפוחון"), ()),
+    ("Negev", "נגב", "3rd", (3,), ("negev",), ("נגב",), ()),
+    ("Hermon", "חרמון", "4th", (4,), ("hermon", "chermon"), ("חרמון",), ()),
+    ("Nachal", "נחל", "5th", (5,), ("nachal", "nahal", "nakhal"), ("נחל",), ()),
+    ("Eilat", "אילת", "6th", (6,), ("eilat", "elat", "eylat"), ("אילת",), ()),
+    ("Sufa", "סופה", "7th", (7,), ("sufa", "soufa", "sufah", "supha"), ("סופה",), ()),
+    ("Carmel", "כרמל", "8th", (8,), ("carmel", "karmel"), ("כרמל",), ()),
+    ("Sela", "סלע", "9th", (9,), ("sela", "selah"), ("סלע",), ()),
+    ("Shachbag", "שכבג", "10th-12th", (10, 11, 12), ("shachbag", "shahbag", "shakhbag", "shichvag"),
+     ("שכבג",), ("שכבה בוגרת", "shichva bogeret", "shichvah bogeret")),
+]
+_HEB_PREFIX_LETTERS = "לבהומשכ"
+
+def _dp_norm(text):
+    """Lowercase, drop niqqud and quote marks (so שכב\"ג reads שכבג), turn everything else that isn't a letter
+    into a space."""
+    t = unicodedata.normalize("NFKC", text or "").lower()
+    out = []
+    for ch in t:
+        if unicodedata.category(ch) == "Mn" or ch in "\"'`\u05f3\u05f4\u2019\u2018\u201c\u201d":
+            continue
+        out.append(ch if ch.isalpha() else " ")
+    return " ".join("".join(out).split())
+
+def _lev(a, b):
+    if a == b:
+        return 0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+def _is_hebrew(tok):
+    return any("\u0590" <= ch <= "\u05ff" for ch in tok)
+
+def _tok_is(tok, alias):
+    if tok == alias:
+        return True
+    n = len(alias)
+    if _is_hebrew(alias):
+        tol = 0 if n <= 5 else (1 if n <= 7 else 2)
+    else:
+        tol = 0 if n <= 3 else (1 if n <= 6 else 2)
+    if not tol or tok[:1] != alias[:1] or abs(len(tok) - n) > tol:
+        return False
+    return _lev(tok, alias) <= tol
+
+def _tok_variants(tok):
+    yield tok
+    if _is_hebrew(tok):
+        if len(tok) > 3 and tok[0] in _HEB_PREFIX_LETTERS:
+            yield tok[1:]
+            if len(tok) > 4 and tok[1] in _HEB_PREFIX_LETTERS:
+                yield tok[2:]
+
+def groups_in_tribute(tribute):
+    """Every grade group named in a tribute, in grade order. [] if none is recognized."""
+    norm = _dp_norm(tribute)
+    toks = norm.split()
+    cands = list(toks) + [a + b for a, b in zip(toks, toks[1:])]  # "shach bag" -> "shachbag"
+    found = []
+    for (g_name, g_heb, g_grade, g_grades, g_en, g_he, g_phr) in GRADE_GROUPS:
+        hit = any(ph in norm for ph in g_phr)
+        if not hit:
+            for tok in cands:
+                if any(_tok_is(v, al) for v in _tok_variants(tok) for al in (g_en + g_he)):
+                    hit = True
+                    break
+        if hit:
+            found.append(g_name)
+    return found
+
+_GROUP_LABEL = {g[0]: f"{g[0]} ({g[2]})" for g in GRADE_GROUPS}
+
+# Kids per group, from the Annual Roster (one row per registered child).
+def _grade_num(grade_text):
+    m = re.search(r"(\d+)", grade_text or "")
+    return int(m.group(1)) if m else None
+
+_kids_by_grade = defaultdict(set)
+for _rr in roster_rows:
+    _gn = _grade_num(_rr.get("Grade This Year", ""))
+    if _gn is not None:
+        _kids_by_grade[_gn].add(_norm_name(_rr.get("Contact Name", "")))
+group_kid_counts = {g[0]: sum(len(_kids_by_grade.get(_n, ())) for _n in g[3]) for g in GRADE_GROUPS}
+
+# Donor -> roster family. By email first (any email the family has on any roster), then by the donor's name
+# against the parent names on the rosters -- only when that name belongs to exactly one family.
+_annual_rows_by_root = _rows_by_family(roster_rows, "Contact Name")
+
+_dp_payer_family = {}   # "e:<payer email>" / "n:<payer name>" -> roster email a real payment was matched to
+for _tr in tx_rows:
+    if _tr[9] and _tr[10] == "OK":
+        _res = _norm_email(resolved_email.get(_tr[8], _tr[5]))
+        if _res:
+            if _tr[5]:
+                _dp_payer_family.setdefault("e:" + _norm_email(_tr[5]), _res)
+            if _tr[4]:
+                _dp_payer_family.setdefault("n:" + _norm_name(_tr[4]), _res)
+_dp_ec_children = defaultdict(set)  # emergency-contact name -> child nodes
+for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+    for _r in _rows:
+        _cn = _child_node(_r, _ncol)
+        _ec = _norm_name((_r.get("Emergency Contact - First Name") or "") + " " + (_r.get("Emergency Contact - Last Name") or ""))
+        if _cn and _ec:
+            _dp_ec_children[_ec].add(_cn)
+
+def _dp_family(first, last, email):
+    """(root or None, how matched, parent name as the roster spells it or '')"""
+    _e = _norm_email(email)
+    _nm = _norm_name(f"{first} {last}")
+    _root, _how = None, ""
+    if _e and ("e:" + _e) in _fam_parent:
+        _root, _how = _fam_find("e:" + _e), "email"
+    else:
+        _roots = {_fam_find(_c) for _c in _parent_name_children.get(_nm, set())}
+        if len(_roots) == 1:
+            _root, _how = next(iter(_roots)), "name"
+    if _root is None:
+        # Not listed as a parent under that email or name -- but they may have PAID for a child before (the
+        # Transactions matching above already tied that payer to a family), or be a child's Emergency Contact
+        # (Ela Gdalyahu, the first competition donor, is on the rosters only that way).
+        _via = _dp_payer_family.get("e:" + _e) or _dp_payer_family.get("n:" + _nm)
+        if _via and ("e:" + _via) in _fam_parent:
+            _root, _how = _fam_find("e:" + _via), "an earlier payment"
+        else:
+            _roots = {_fam_find(_c) for _c in _dp_ec_children.get(_nm, set())}
+            if len(_roots) == 1:
+                _root, _how = next(iter(_roots)), "emergency-contact name"
+    _roster_name = ""
+    if _root is not None:
+        for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+            for _r in _rows:
+                _cn = _child_node(_r, _ncol)
+                if not _cn or _fam_find(_cn) != _root:
+                    continue
+                for _pc in _pcols:
+                    _pn = (_r.get(_pc) or "").strip()
+                    _pe = _norm_email(_r.get(_pc.replace("Contact Name", "Email"), "")) if "Contact Name" in _pc else ""
+                    if _pn and (_norm_name(_pn) == _nm or (_e and _pe == _e)):
+                        _roster_name = _roster_name or _pn
+    return _root, _how, _roster_name
+
+def _dp_family_kids(root):
+    _rws = _annual_rows_by_root.get(root, [])
+    if _rws:
+        return dedupe([_r["Contact Name"] + " (" + _r["Grade This Year"] + ")" for _r in _rws])
+    return sorted({_n[2:].title() for _n in list(_fam_parent) if _n.startswith("c:") and _fam_find(_n) == root})
+
+donorperfect_rows = []   # parsed emails, deduped by Gmail message ID
+_dp_seen = set()
+for _path in sorted(glob.glob(DONORPERFECT_GLOB)):
+    with open(_path, newline="", encoding="utf-8") as _f:
+        for _r in csv.DictReader(_f):
+            _mid = (_r.get("gmail_msg_id") or "").strip()
+            if not _mid or _mid in _dp_seen:
+                continue
+            _dp_seen.add(_mid)
+            donorperfect_rows.append(_r)
+
+def _dp_money(v):
+    try:
+        return round(float(str(v).replace("$", "").replace(",", "").strip() or 0), 2)
+    except ValueError:
+        return 0.0
+
+competition_groups = {g[0]: {"n": 0, "amt": 0.0} for g in GRADE_GROUPS}
+competition_unrecognized = {"n": 0, "amt": 0.0}
+competition_total = {"n": 0, "amt": 0.0}
+_dp_not_on_roster = 0
+for _r in donorperfect_rows:
+    _date = (_r.get("date") or "").strip()
+    _first, _last = (_r.get("first_name") or "").strip(), (_r.get("last_name") or "").strip()
+    _email = _norm_email(_r.get("email"))
+    _gift, _cover = _dp_money(_r.get("gift_amount")), _dp_money(_r.get("cover_costs"))
+    _total = _dp_money(_r.get("total")) or round(_gift + _cover, 2)
+    _tribute = (_r.get("tribute_name") or "").strip()
+    _root, _how, _roster_name = _dp_family(_first, _last, _email)
+    _donor = f"{_first} {_last}".strip()
+    if _root is not None:
+        _kids = "; ".join(_dp_family_kids(_root))
+        _match_note = f"matched to the roster by {_how}"
+    else:
+        _kids = ""
+        _match_note = "not found on any roster"
+        _dp_not_on_roster += 1
+    _in_competition = _date >= COMPETITION_START
+    if _in_competition:
+        _groups = groups_in_tribute(_tribute)
+        competition_total["n"] += 1
+        competition_total["amt"] += _total
+        if _groups:
+            for _g in _groups:
+                competition_groups[_g]["n"] += 1
+                competition_groups[_g]["amt"] += _total / len(_groups)
+            _group_text = "; ".join(_GROUP_LABEL[_g] for _g in _groups)
+        else:
+            competition_unrecognized["n"] += 1
+            competition_unrecognized["amt"] += _total
+            _group_text = DP_GROUP_UNRECOGNIZED
+        _signup_text = "Grade competition (DonorPerfect)"
+    else:
+        _group_text = ""
+        _signup_text = "DonorPerfect donation"
+    _note = f"${_gift:,.2f} gift + ${_cover:,.2f} cover costs. Donor {_donor}, {_match_note}."
+    if _in_competition and len(_groups) > 1:
+        _note += f" Names {len(_groups)} groups: counted once for each, money split evenly (${_total / len(_groups):,.2f} each)."
+    if (_r.get("notify_name") or "").strip():
+        _note += f" Notification to {_r['notify_name'].strip()}."
+    donation_rows.append([_roster_name or _donor or _email, _email, _signup_text, _total, _date, _kids,
+                          _group_text, _tribute, DONATION_SOURCE_DP, _note])
+print("donorperfect donations loaded:", len(donorperfect_rows), "| in the competition:", competition_total["n"],
+      "| tribute with no group recognized:", competition_unrecognized["n"], "| donor not on any roster:", _dp_not_on_roster)
 donation_rows.sort(key=lambda r: r[4])
 
 ws = wb.create_sheet("Donations")
@@ -5046,13 +5308,17 @@ ws["A1"] = ("Every Donation Add-on currently logged on the Transactions tab (col
             "Roster / Seminar Roster, not the raw payer name/email on the receipt, so this reflects who actually "
             "gets credit for the donation regardless of which parent's card was charged -- a storefront donation "
             "that can't be matched to anyone on either roster falls back to showing the buyer's own name/email "
-            "instead (see Read Me).")
+            "instead (see Read Me). Added Dec 16, 2026, per Michal: donations made through DonorPerfect (Source "
+            "column) are listed here too -- they go through Tzofim North America, so they are NOT on Transactions "
+            "or in the Dashboard's collected totals. Their amount is the full charge (gift + cover costs). The "
+            "grade competition summary is to the right.")
 ws["A1"].font = SUB_FONT
 ws["A1"].alignment = Alignment(wrap_text=True, vertical="top")
 ws.merge_cells("A1:F1")
 ws.row_dimensions[1].height = 42
 
-headers = ["Parent Name (Roster)", "Email (Roster)", "Signup", "Donation Amount", "Date", "Kid(s) Covered"]
+headers = ["Parent Name (Roster)", "Email (Roster)", "Signup", "Donation Amount", "Date", "Kid(s) Covered",
+           "Group(s)", "Tribute Name", "Source", "Notes"]
 for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
 style_header(ws, 2, len(headers), start_col=1)
@@ -5064,16 +5330,59 @@ for i, r in enumerate(donation_rows):
 
 last_row = 2 + len(donation_rows)
 if donation_rows:
-    ws.cell(row=last_row + 2, column=1, value="Total").font = BOLD_FONT
-    tot_cell = ws.cell(row=last_row + 2, column=4, value=f"=SUM(D3:D{last_row})")
-    tot_cell.font = BOLD_FONT
-    tot_cell.number_format = CURRENCY
+    # "Total" used to be one line. With DonorPerfect rows on the tab (Dec 16, 2026) it is split by Source, because
+    # only the signup add-ons are money in the shevet's own Authorize.net/Venmo collections.
+    _tot_defs = [
+        ("Total -- signup add-ons (on Transactions)",
+         f'=SUMIF(I3:I{last_row},"{DONATION_SOURCE_ADDON}",D3:D{last_row})'),
+        ("Total -- DonorPerfect (through Tzofim North America; not on Transactions)",
+         f'=SUMIF(I3:I{last_row},"{DONATION_SOURCE_DP}",D3:D{last_row})'),
+        ("Total -- all donations", f"=SUM(D3:D{last_row})"),
+    ]
+    for _k, (_lbl, _formula) in enumerate(_tot_defs):
+        ws.cell(row=last_row + 2 + _k, column=1, value=_lbl).font = BOLD_FONT
+        tot_cell = ws.cell(row=last_row + 2 + _k, column=4, value=_formula)
+        tot_cell.font = BOLD_FONT
+        tot_cell.number_format = CURRENCY
 else:
     ws.cell(row=3, column=1, value="No donations logged yet.").font = SUB_FONT
 
+# Grade competition summary (added Dec 16, 2026, per Michal) -- to the right of the list, so neither moves when the
+# other grows. One row per group, in grade order.
+COMP_COL = 12  # column L
+if donorperfect_rows:
+    ws.cell(row=1, column=COMP_COL,
+            value=f"Grade competition -- DonorPerfect donations by group, since {_dt.strptime(COMPETITION_START, '%Y-%m-%d').strftime('%b %d, %Y')}").font = BOLD_FONT
+    _comp_headers = ["Group", "Grade", "Kids in group (Annual Roster)", "Donations", "Money collected"]
+    for i, h in enumerate(_comp_headers):
+        ws.cell(row=2, column=COMP_COL + i, value=h)
+    style_header(ws, 2, len(_comp_headers), start_col=COMP_COL)
+    _crow = 3
+    for (g_name, g_heb, g_grade, g_grades, g_en, g_he, g_phr) in GRADE_GROUPS:
+        body_row(ws, _crow, [f"{g_name} / {g_heb}", g_grade, group_kid_counts[g_name],
+                             competition_groups[g_name]["n"], round(competition_groups[g_name]["amt"], 2)],
+                 5, start_col=COMP_COL)
+        ws.cell(row=_crow, column=COMP_COL + 4).number_format = CURRENCY
+        _crow += 1
+    if competition_unrecognized["n"]:
+        body_row(ws, _crow, ["No group recognized -- check the Tribute Name", "", "",
+                             competition_unrecognized["n"], round(competition_unrecognized["amt"], 2)],
+                 5, start_col=COMP_COL)
+        ws.cell(row=_crow, column=COMP_COL + 4).number_format = CURRENCY
+        _crow += 1
+    body_row(ws, _crow, ["Total (each donation counted once)", "", sum(group_kid_counts.values()),
+                         competition_total["n"], round(competition_total["amt"], 2)], 5, start_col=COMP_COL)
+    for _c in range(COMP_COL, COMP_COL + 5):
+        ws.cell(row=_crow, column=_c).font = BOLD_FONT
+    ws.cell(row=_crow, column=COMP_COL + 4).number_format = CURRENCY
+    ws.cell(row=_crow + 2, column=COMP_COL,
+            value=("Money is the full charge (gift + cover costs). A donation that names several groups counts once "
+                   "for each of them and its money is split evenly between them, so the Donations column can add up "
+                   "to more than the Total row; the money never does.")).font = SUB_FONT
+
 ws.freeze_panes = "A3"
-autofit(ws, [22, 26, 20, 16, 12, 34])
-ws.auto_filter.ref = f"A2:F{max(last_row, 2)}"
+autofit(ws, [22, 26, 28, 16, 12, 34, 20, 22, 14, 60, 3, 26, 11, 16, 11, 16])
+ws.auto_filter.ref = f"A2:J{max(last_row, 2)}"
 
 wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 print("donation rows written:", len(donation_rows))
