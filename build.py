@@ -476,7 +476,7 @@ lines = [
      "each and its money is split evenly. Added Dec 17, 2026, per Michal: when the tribute names no group, the "
      "donor is looked up on the rosters and Group(s) shows \"Not named -- suggested: ...\" with the group(s) their own "
      "children are in -- a suggestion only, not counted for any group until Michal confirms it (then it is recorded "
-     "in DP_GROUP_CONFIRMED and counts); a donor with no kids on the rosters shows \"Not recognized -- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
+     "in the donorperfect-group-confirmations.csv file and counts); a donor with no kids on the rosters shows \"Not recognized -- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
      "would be counted for the group -- the Tribute Name column is there to check. The summary by group (donations, "
      "money, kids on the Annual Roster) sits to the right of the list on the Donations tab. DonorPerfect donations "
      "from before the competition are listed with no group and are not in the summary.", "body"),
@@ -5084,6 +5084,7 @@ DP_GROUP_UNRECOGNIZED = "Not recognized -- check"
 # standings -- Michal confirms it first. Once she does, record it here by the email's Gmail message ID
 # (gmail_msg_id in data/donorperfect_*.csv) with the group name(s) from GRADE_GROUPS, and it counts from then on:
 #     "1a2b3c4d5e6f7a8b": ["Carmel"],
+# Normally left empty: confirmations are read from data/donorperfect-group-confirmations.csv (see below).
 DP_GROUP_CONFIRMED = {
 }
 DP_GROUP_SUGGESTED_PREFIX = "Not named -- suggested: "
@@ -5278,6 +5279,25 @@ def _dp_money(v):
         return round(float(str(v).replace("$", "").replace(",", "").strip() or 0), 2)
     except ValueError:
         return 0.0
+
+# Michal's confirmations (added Dec 17, 2026): she says in her working conversation which group a no-group
+# donation belongs to, and it is recorded as one row in data/donorperfect-group-confirmations.csv -- header
+# gmail_msg_id,groups,donor,date,amount,confirmed_on; "groups" holds the group name(s), English or Hebrew,
+# separated by ";". The file lives in the Drive backup folder and the daily run restores it with the other
+# donorperfect*.csv files (note the HYPHEN: the donations loader above only reads donorperfect_*.csv, with an
+# underscore, so this file is never mistaken for donations). No script change or git push is needed per
+# confirmation. Unlike the dated history files, this one file IS edited in place as confirmations are added.
+DP_CONFIRMATIONS_PATH = os.path.join(DATA_DIR, "donorperfect-group-confirmations.csv")
+_dp_confirm_rows = 0
+if os.path.exists(DP_CONFIRMATIONS_PATH):
+    with open(DP_CONFIRMATIONS_PATH, newline="", encoding="utf-8") as _f:
+        for _r in csv.DictReader(_f):
+            _mid = (_r.get("gmail_msg_id") or "").strip()
+            _gs = groups_in_tribute(_r.get("groups") or "")
+            if _mid and _gs:
+                DP_GROUP_CONFIRMED[_mid] = _gs
+                _dp_confirm_rows += 1
+print("donorperfect group confirmations loaded:", _dp_confirm_rows)
 
 competition_groups = {g[0]: {"n": 0, "amt": 0.0} for g in GRADE_GROUPS}
 competition_unrecognized = {"n": 0, "amt": 0.0}
