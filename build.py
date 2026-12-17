@@ -473,8 +473,10 @@ lines = [
      "comes from the email's Tribute Name, in English or Hebrew: Tapuchonim/תפוחונים 2nd, Negev/נגב 3rd, Hermon/חרמון "
      "4th, Nachal/נחל 5th, Eilat/אילת 6th, Sufa/סופה 7th, Carmel/כרמל 8th, Sela/סלע 9th, Shachbag/שכבג 10th-12th. "
      "English spellings are matched loosely, Hebrew ones exactly. A tribute naming several groups counts once for "
-     "each and its money is split evenly; a competition donation whose tribute names no group shows \"Not recognized "
-     "-- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
+     "each and its money is split evenly. Added Dec 17, 2026, per Michal: when the tribute names no group, the "
+     "donor is looked up on the rosters and Group(s) shows \"Not named -- suggested: ...\" with the group(s) their own "
+     "children are in -- a suggestion only, not counted for any group until Michal confirms it (then it is recorded "
+     "in DP_GROUP_CONFIRMED and counts); a donor with no kids on the rosters shows \"Not recognized -- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
      "would be counted for the group -- the Tribute Name column is there to check. The summary by group (donations, "
      "money, kids on the Annual Roster) sits to the right of the list on the Donations tab. DonorPerfect donations "
      "from before the competition are listed with no group and are not in the summary.", "body"),
@@ -5077,6 +5079,14 @@ DONORPERFECT_GLOB = os.path.join(DATA_DIR, "donorperfect_*.csv")
 COMPETITION_START = "2026-12-16"
 DONATION_SOURCE_DP = "DonorPerfect"
 DP_GROUP_UNRECOGNIZED = "Not recognized -- check"
+# Added Dec 17, 2026, per Michal: when the tribute names no group, look the donor up on the rosters and SUGGEST
+# the group(s) their own children are in. A suggestion is shown in the Group(s) column but is NOT counted in the
+# standings -- Michal confirms it first. Once she does, record it here by the email's Gmail message ID
+# (gmail_msg_id in data/donorperfect_*.csv) with the group name(s) from GRADE_GROUPS, and it counts from then on:
+#     "1a2b3c4d5e6f7a8b": ["Carmel"],
+DP_GROUP_CONFIRMED = {
+}
+DP_GROUP_SUGGESTED_PREFIX = "Not named -- suggested: "
 # (group, Hebrew name, grade label, grades, English spellings, Hebrew spellings, phrases) -- per Michal's list.
 # English spellings are matched loosely (transliterations vary); Hebrew ones exactly, after dropping
 # punctuation/niqqud and a leading ל/ב/ה/ו/מ/ש/כ, because a one-letter slip in a short Hebrew word is usually
@@ -5228,6 +5238,24 @@ def _dp_family(first, last, email):
                         _roster_name = _roster_name or _pn
     return _root, _how, _roster_name
 
+_GROUP_OF_GRADE = {_n: g[0] for g in GRADE_GROUPS for _n in g[3]}
+
+def _dp_suggested_groups(root):
+    """Groups the family's own children are in, in grade order -- from the Annual Roster first, and from the
+    event rosters for a child who is only on those."""
+    if root is None:
+        return []
+    _grades = set()
+    for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+        for _r in _rows:
+            _cn = _child_node(_r, _ncol)
+            if _cn and _fam_find(_cn) == root:
+                _gn = _grade_num(_r.get("Grade This Year", ""))
+                if _gn is not None:
+                    _grades.add(_gn)
+    _names = {_GROUP_OF_GRADE[_n] for _n in _grades if _n in _GROUP_OF_GRADE}
+    return [g[0] for g in GRADE_GROUPS if g[0] in _names]
+
 def _dp_family_kids(root):
     _rws = _annual_rows_by_root.get(root, [])
     if _rws:
@@ -5253,6 +5281,7 @@ def _dp_money(v):
 
 competition_groups = {g[0]: {"n": 0, "amt": 0.0} for g in GRADE_GROUPS}
 competition_unrecognized = {"n": 0, "amt": 0.0}
+competition_unrecognized_detail = []  # "donor $amount -> suggested ..." for the printed summary / daily message
 competition_total = {"n": 0, "amt": 0.0}
 _dp_not_on_roster = 0
 for _r in donorperfect_rows:
@@ -5272,8 +5301,13 @@ for _r in donorperfect_rows:
         _match_note = "not found on any roster"
         _dp_not_on_roster += 1
     _in_competition = _date >= COMPETITION_START
+    _group_note = ""
     if _in_competition:
         _groups = groups_in_tribute(_tribute)
+        _confirmed = [_g for _g in DP_GROUP_CONFIRMED.get((_r.get("gmail_msg_id") or "").strip(), []) if _g in competition_groups]
+        if not _groups and _confirmed:
+            _groups = [g[0] for g in GRADE_GROUPS if g[0] in _confirmed]
+            _group_note = " Group not named in the tribute; confirmed by Michal."
         competition_total["n"] += 1
         competition_total["amt"] += _total
         if _groups:
@@ -5284,7 +5318,18 @@ for _r in donorperfect_rows:
         else:
             competition_unrecognized["n"] += 1
             competition_unrecognized["amt"] += _total
-            _group_text = DP_GROUP_UNRECOGNIZED
+            _suggested = _dp_suggested_groups(_root)
+            if _suggested:
+                _sug_text = "; ".join(_GROUP_LABEL[_g] for _g in _suggested)
+                _group_text = DP_GROUP_SUGGESTED_PREFIX + _sug_text
+                _group_note = (" The tribute names no group -- suggested from the family's own kids; not counted "
+                               "in the standings until Michal confirms.")
+            else:
+                _sug_text = "no suggestion (donor not matched to any roster kids)"
+                _group_text = DP_GROUP_UNRECOGNIZED
+                _group_note = " The tribute names no group and the donor has no kids on the rosters to suggest one from."
+            competition_unrecognized_detail.append(
+                f"{_donor} ${_total:,.2f} on {_date}, tribute \"{_tribute}\" -> {'suggested ' if _suggested else ''}{_sug_text}")
         _signup_text = "Grade competition (DonorPerfect)"
     else:
         _group_text = ""
@@ -5294,10 +5339,12 @@ for _r in donorperfect_rows:
         _note += f" Names {len(_groups)} groups: counted once for each, money split evenly (${_total / len(_groups):,.2f} each)."
     if (_r.get("notify_name") or "").strip():
         _note += f" Notification to {_r['notify_name'].strip()}."
+    _note += _group_note
     donation_rows.append([_roster_name or _donor or _email, _email, _signup_text, _total, _date, _kids,
                           _group_text, _tribute, DONATION_SOURCE_DP, _note])
 print("donorperfect donations loaded:", len(donorperfect_rows), "| in the competition:", competition_total["n"],
-      "| tribute with no group recognized:", competition_unrecognized["n"], "| donor not on any roster:", _dp_not_on_roster)
+      "| tribute with no group recognized:", competition_unrecognized["n"], "| donor not on any roster:", _dp_not_on_roster,
+      ("| NEEDS MICHAL'S CONFIRMATION -- " + "; ".join(competition_unrecognized_detail)) if competition_unrecognized_detail else "")
 donation_rows.sort(key=lambda r: r[4])
 
 ws = wb.create_sheet("Donations")
@@ -5365,7 +5412,7 @@ if donorperfect_rows:
         ws.cell(row=_crow, column=COMP_COL + 4).number_format = CURRENCY
         _crow += 1
     if competition_unrecognized["n"]:
-        body_row(ws, _crow, ["No group recognized -- check the Tribute Name", "", "",
+        body_row(ws, _crow, ["No group named -- see the suggestion in Group(s); not counted for any group yet", "", "",
                              competition_unrecognized["n"], round(competition_unrecognized["amt"], 2)],
                  5, start_col=COMP_COL)
         ws.cell(row=_crow, column=COMP_COL + 4).number_format = CURRENCY
