@@ -3957,6 +3957,34 @@ def _family_seminar_eligible(name_key):
 with open(os.path.join(DATA_DIR, "scholarships_refresh.csv"), encoding="utf-8", errors="replace") as f:
     scholarship_rows = list(csv.DictReader(f))
 
+# Added Dec 17, 2026: a section title typed on the Scholarships sheet WITHOUT its "Perentage or $" / "Discount"
+# header cells (Michal's new "Mid-Year Seminar" header arrived this way) is not recognized as a section by the
+# daily flattening step, so it comes through as a blank "family" row inside the PREVIOUS section, and any
+# scholarships typed under it would be filed under that previous event. Here: a row with no Type and no Discount
+# whose name is an event title is treated as the section header it is -- the row itself is dropped and the rows
+# after it (for as long as the file still tags them with the previous section) take that title as their Event.
+def _scholarship_section_title(name):
+    n = " ".join((name or "").strip().lower().split())
+    if not n or len(n.split()) > 4:
+        return False
+    return (_is_midyear_text(n) or n in ("yearly singup", "yearly signup", "annual membership", "openinng seminar",
+                                         "opening seminar", "seminar", "yom tzofe", "tet camp", "winter camp",
+                                         "shachbag camp"))
+
+_sch_fixed, _sch_title, _sch_from = [], None, None
+for _sr in scholarship_rows:
+    _nm = (_sr.get("Family Name") or "").strip()
+    if not (_sr.get("Type") or "").strip() and not (_sr.get("Discount") or "").strip():
+        if _scholarship_section_title(_nm):
+            _sch_title, _sch_from = _nm, (_sr.get("Event") or "")
+        continue  # no discount entered at all -- a header or an empty line, never a scholarship
+    if _sch_title is not None and (_sr.get("Event") or "") == _sch_from:
+        _sr = dict(_sr, Event=("Annual Membership" if _sch_title.lower().startswith("yearly") else _sch_title))
+    else:
+        _sch_title = None
+    _sch_fixed.append(_sr)
+scholarship_rows = _sch_fixed
+
 def _family_key_for_name_any_roster(name_key, kids_lookup):
     """Added Dec 11, 2026 (see "Family consolidation" above): a scholarship parent name that isn't listed on
     THIS event's roster is looked up on every other roster too, and resolved to whichever of that family's
