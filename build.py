@@ -480,6 +480,17 @@ lines = [
      "would be counted for the group -- the Tribute Name column is there to check. The summary by group (donations, "
      "money, kids on the Annual Roster) sits to the right of the list on the Donations tab. DonorPerfect donations "
      "from before the competition are listed with no group and are not in the summary.", "body"),
+    ("Added Dec 17, 2026, per Michal: MID-YEAR SEMINAR is a new event, flat $145 per participant for everyone (no "
+     "sibling discount), with scholarships through a \"Mid-Year Seminar\" section on the Scholarships sheet. Its "
+     "receipts carry the Invoice Description \"Tapuach - Mid-Year Seminar 2026-27\" (confirmed from two real receipts, "
+     "Dec 14 and Dec 17); before this they sat under Tapuach Store, flagged as an unrecognized description. It has its "
+     "own \"Mid-Year Seminar Roster\" tab (from the \"Mid-Year Seminar for Payments\" registration sheet), its own lines "
+     "on the Dashboard, Signups, Scholarships, Withdrawals, Payout by Event and Price Reference, and the same "
+     "\"registered but not yet paid\" check as the camps. Anywhere free text names an event (the Scholarships, Venmo "
+     "signups and Withdrawals helper sheets), \"mid-year\" / \"mid year\" / \"midyear\" means this event and is checked "
+     "before the plain word \"seminar\", which still means the Opening Seminar. Adding its two lines moved the "
+     "Dashboard's Store, chaperone and refund lines down two rows, and its two columns moved Payout by Event's later "
+     "columns right.", "body"),
 ]
 r = 5
 for text, kind in lines:
@@ -659,6 +670,16 @@ ws["B67"] = "Winter Camp pricing ($405 grades 3rd-9th / $320 grades 10th-12th, g
 ws["B67"].font = BODY_FONT
 ws["B68"] = "Shachbag Camp pricing ($1,030 flat fee): provided directly by Michal, Nov 18, 2026, the same day the real transactions and the registration sheet both surfaced."
 ws["B68"].font = BODY_FONT
+ws["B70"] = "Mid-Year Seminar 2026-27 (added Dec 17, 2026, per Michal)"
+ws["B70"].font = SECTION_FONT
+for i, h in enumerate(["Category", "Price"]):
+    ws.cell(row=71, column=2+i, value=h)
+style_header(ws, 71, 2, start_col=2)
+body_row(ws, 72, ["Everyone (flat fee, no sibling discount)", 145], 2, start_col=2)
+ws.cell(row=72, column=3).number_format = CURRENCY
+ws["B73"] = ("Flat $145 per participant for everyone, provided directly by Michal, Dec 17, 2026. Scholarships are supported "
+             "through a \"Mid-Year Seminar\" section on the Scholarships sheet.")
+ws["B73"].font = SUB_FONT
 autofit(ws, [3, 34, 14, 12, 12, 12])
 ws.sheet_view.showGridLines = False
 
@@ -995,6 +1016,92 @@ for trow in tetcamp_roster_rows:
                 tetcamp_family_donation[_e] = (_tc_donation, _total, _raw_total)
 
 # =========================================================================
+# SHEET 3d-2: Mid-Year Seminar Roster (snapshot) -- added Dec 17, 2026, per Michal: a new event, flat
+# $145/participant for everyone (no sibling discount), scholarships through the Scholarships sheet. Wired the same
+# way as Tet Camp (flat fee, optional roster file, embedded-donation check against the sheet's Participant Fee).
+# Its registration sheet ("Mid-Year Seminar for Payments") has the Winter Camp sheet's columns; the daily run
+# writes it to data/midyear_refresh.csv. Until that file exists everything built from it is empty, not broken.
+# The Authorize.net Invoice Description is CONFIRMED from two real receipts (Dikla Yerushalmi, Dec 14, 2026, txn
+# 81955466478; Michal Sheves, Dec 17, 2026, txn 81959594951): "Tapuach - Mid-Year Seminar 2026-27".
+# =========================================================================
+ws = wb.create_sheet("Mid-Year Seminar Roster")
+_MIDYEAR_CSV_PATH = os.path.join(DATA_DIR, "midyear_refresh.csv")
+if os.path.exists(_MIDYEAR_CSV_PATH):
+    with open(_MIDYEAR_CSV_PATH) as f:
+        reader = csv.DictReader(f)
+        midyear_roster_rows = [r for r in reader if (r.get("Participant Name") or "").strip()]
+else:
+    midyear_roster_rows = []  # registration sheet not pulled yet
+
+MIDYEAR_SEMINAR_FEE = 145.0  # flat per-participant fee, everyone -- per Michal, Dec 17, 2026
+
+ws["A1"] = (f"Registrant snapshot -- from the \"Mid-Year Seminar for Payments\" sheet, pulled {TODAY_STR} (this report "
+            f"refreshes automatically every day). Flat fee is ${MIDYEAR_SEMINAR_FEE:.0f}/participant for everyone (no "
+            f"sibling discount) -- see Price Reference.")
+ws["A1"].font = SUB_FONT
+ws.merge_cells("A1:F1")
+ws.row_dimensions[1].height = 28
+
+headers = ["Participant Name", "Grade", "Fee", "Registration Date", "Email", "Parent 1 Email"]
+for i, h in enumerate(headers):
+    ws.cell(row=2, column=1+i, value=h)
+style_header(ws, 2, len(headers), start_col=1)
+
+for i, mrow in enumerate(midyear_roster_rows):
+    vals = [mrow["Participant Name"], mrow.get("Grade This Year", ""), MIDYEAR_SEMINAR_FEE, mrow.get("Registration Date", ""),
+            mrow.get("Email", ""), mrow.get("Parent 1 Email", "")]
+    body_row(ws, 3+i, vals, len(vals), start_col=1)
+    ws.cell(row=3+i, column=3).number_format = CURRENCY
+
+if not midyear_roster_rows:
+    ws.cell(row=3, column=1,
+            value="Nothing to show yet -- no registrations pulled from the \"Mid-Year Seminar for Payments\" sheet yet. See Read Me.").font = SUB_FONT
+
+ws.freeze_panes = "A3"
+autofit(ws, [30, 11, 10, 18, 28, 28])
+ws.auto_filter.ref = f"A2:F{max(4+len(midyear_roster_rows), 3)}"
+print("mid-year seminar roster rows written:", len(midyear_roster_rows))
+
+wb.save("/home/claude/tapuach_report/scaffold.xlsx")
+
+email_to_midyear_kids = defaultdict(list)
+_midyear_family_kids_count = defaultdict(int)
+_midyear_family_raw_sum = defaultdict(float)
+_midyear_family_donation_sum = defaultdict(float)
+for mrow in midyear_roster_rows:
+    _key = (mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+            or mrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    try:
+        _my_raw = float((mrow.get("Participant Fee", "") or str(MIDYEAR_SEMINAR_FEE)).replace("$", "").replace(",", ""))
+    except ValueError:
+        _my_raw = MIDYEAR_SEMINAR_FEE  # unparsable -- treat as no donation rather than guessing
+    for _e_raw in (mrow.get("Parent 1 Email", ""), mrow.get("Email", "")):
+        _e = _e_raw.strip().lower().replace("\\_", "_")
+        if _e:
+            email_to_midyear_kids[_e].append(mrow["Participant Name"] + " (" + mrow.get("Grade This Year", "") + ")")
+    _midyear_family_kids_count[_key] += 1
+    if _key:
+        _midyear_family_raw_sum[_key] += _my_raw
+
+midyear_family_fee = {}
+midyear_family_donation = {}  # email -> (donation_amt, base_total, raw_total) for embedded-donation families
+for mrow in midyear_roster_rows:
+    _key = (mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+            or mrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    _total = MIDYEAR_SEMINAR_FEE * _midyear_family_kids_count.get(_key, 0)
+    _raw_total = _midyear_family_raw_sum.get(_key, 0.0)
+    for _e_raw in (mrow.get("Parent 1 Email", ""), mrow.get("Email", "")):
+        _e = _e_raw.strip().lower().replace("\\_", "_")
+        if _e:
+            midyear_family_fee[_e] = _total
+    _my_base, _my_donation = _decompose_tiered_fee(_raw_total, _total)
+    if _my_donation:
+        for _e_raw in (mrow.get("Parent 1 Email", ""), mrow.get("Email", "")):
+            _e = _e_raw.strip().lower().replace("\\_", "_")
+            if _e:
+                midyear_family_donation[_e] = (_my_donation, _total, _raw_total)
+
+# =========================================================================
 # SHEET 3e: Winter Camp Roster (snapshot) -- added Nov 11, 2026, per Michal: a new event, open to grades
 # 3rd-12th, with a GRADE-TIERED flat fee (no sibling discount) -- $405/participant for grades 3rd-9th,
 # $320/participant for grades 10th-12th. This is a DIFFERENT shape than every flat-fee event so far (Yom
@@ -1271,6 +1378,15 @@ YOM_TZOFE = "Shevet Tapuach - Yom Tzofe 2026"
 # Tet Camp automatically on this and future runs, no backfill needed (the Transactions tab is rebuilt fresh
 # from source data every time).
 TET_CAMP = "Tapuach - Tet Camp 2026-27"
+# CONFIRMED -- added Dec 17, 2026, per Michal, from two real receipts carrying exactly this Invoice Description
+# (see the Mid-Year Seminar Roster section above). Until this constant existed those receipts sat under Tapuach
+# Store, flagged "Unrecognized description -- check".
+MIDYEAR_SEMINAR = "Tapuach - Mid-Year Seminar 2026-27"
+
+def _is_midyear_text(text):
+    """True for free text naming the Mid-Year Seminar ("Mid-Year Seminar", "mid year seminar", "Midyear"...).
+    Must be checked BEFORE any plain "seminar" test, which means the Opening Seminar."""
+    return bool(re.search(r"mid[\s\-\u2010-\u2015]*year", (text or "").lower()))
 # CONFIRMED -- added Nov 11, 2026, per Michal: unlike TET_CAMP above, this is NOT a guessed placeholder -- Michal
 # gave this exact string directly as the Authorize.net payment page Description for the new Winter Camp event.
 WINTER_CAMP = "Shevet Tapuach - Winter Camp 2026-27"
@@ -1351,6 +1467,14 @@ for yrow in yomtzofe_roster_rows:
                   or yrow["Email"].strip().lower().replace("\\_", "_"))
     if _child_key and _fam_email:
         child_name_to_yomtzofe_family_email.setdefault(_child_key, _fam_email)
+
+child_name_to_midyear_family_email = {}
+for mrow in midyear_roster_rows:
+    _child_key = mrow["Participant Name"].strip().lower()
+    _fam_email = (mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+                  or mrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    if _child_key and _fam_email:
+        child_name_to_midyear_family_email.setdefault(_child_key, _fam_email)
 
 child_name_to_tetcamp_family_email = {}
 for trow in tetcamp_roster_rows:
@@ -1457,7 +1581,7 @@ CHAPERONE_PAYMENTS = {
 }
 CHAPERONE_SUFFIX = " -- chaperone costs / background check"
 CHAPERONE_LABEL = {_ev: _ev + CHAPERONE_SUFFIX
-                   for _ev in (ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP)}
+                   for _ev in (ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP, MIDYEAR_SEMINAR)}
 CHAPERONE_EVENT_OF = {_lbl: _ev for _ev, _lbl in CHAPERONE_LABEL.items()}
 _CHAPERONE_NOTE = ("Parent chaperone costs / background check (per Michal, Dec 11, 2026) -- not a signup fee: "
                    "counted in this camp's collected total and on the Dashboard's chaperone line, not toward the "
@@ -1490,7 +1614,8 @@ for _r in _dedup_tx:
                 (YOM_TZOFE if YOM_TZOFE in _desc else
                  (TET_CAMP if TET_CAMP in _desc else
                   (WINTER_CAMP if WINTER_CAMP in _desc else
-                   (SHACHBAG_CAMP if SHACHBAG_CAMP in _desc else STORE))))))
+                   (SHACHBAG_CAMP if SHACHBAG_CAMP in _desc else
+                    (MIDYEAR_SEMINAR if MIDYEAR_SEMINAR in _desc else STORE)))))))
     if _r["txnid"].strip() in CHAPERONE_PAYMENTS:
         _signup = CHAPERONE_LABEL[CHAPERONE_PAYMENTS[_r["txnid"].strip()]]
     _amount = float(_r["amount"])
@@ -1551,6 +1676,8 @@ if os.path.exists(_VENMO_SIGNUPS_PATH):
         _event_key = _event_raw.lower()
         if "annual" in _event_key:
             _v_signup = ANNUAL
+        elif _is_midyear_text(_event_key):
+            _v_signup = MIDYEAR_SEMINAR
         elif "seminar" in _event_key:
             _v_signup = SEMINAR
         elif "yom tzofe" in _event_key or "yomtzofe" in _event_key:
@@ -1572,6 +1699,8 @@ if os.path.exists(_VENMO_SIGNUPS_PATH):
             _v_email = child_name_to_yomtzofe_family_email.get(_child_key, "")
         elif _v_signup == TET_CAMP:
             _v_email = child_name_to_tetcamp_family_email.get(_child_key, "")
+        elif _v_signup == MIDYEAR_SEMINAR:
+            _v_email = child_name_to_midyear_family_email.get(_child_key, "")
         elif _v_signup == WINTER_CAMP:
             _v_email = child_name_to_winter_camp_family_email.get(_child_key, "")
         elif _v_signup == SHACHBAG_CAMP:
@@ -1850,6 +1979,33 @@ for ec_nm, _fams in _yomtzofe_ec_families.items():
 # tetcamp_roster_rows is empty until the "Tet Camp for payments" sheet exists -- see the Tet Camp Roster section
 # above -- but ready to start resolving real payer-name mismatches the moment that sheet is live, with no further
 # code changes needed.
+name_to_midyear_family_key = {}
+for mrow in midyear_roster_rows:
+    fam_email = (mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+                 or mrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    if not fam_email:
+        continue
+    nm = mrow.get("Parent 1 Contact Name", "").strip().lower()
+    if nm:
+        name_to_midyear_family_key.setdefault(nm, fam_email)
+    _annual_parents = _annual_child_parent_names.get(mrow["Participant Name"].strip().lower())
+    if _annual_parents:
+        for _p_nm in _annual_parents:
+            _p_nm = _p_nm.strip().lower()
+            if _p_nm:
+                name_to_midyear_family_key.setdefault(_p_nm, fam_email)
+_midyear_ec_families = defaultdict(set)  # emergency-contact name -> set of distinct family emails it's listed for
+for mrow in midyear_roster_rows:
+    fam_email = (mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+                 or mrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    ec_nm = (mrow.get("Emergency Contact - First Name", "").strip() + " "
+             + mrow.get("Emergency Contact - Last Name", "").strip()).strip().lower()
+    if fam_email and ec_nm:
+        _midyear_ec_families[ec_nm].add(fam_email)
+for ec_nm, _fams in _midyear_ec_families.items():
+    if len(_fams) == 1:
+        name_to_midyear_family_key.setdefault(ec_nm, next(iter(_fams)))
+
 name_to_tetcamp_family_key = {}
 for trow in tetcamp_roster_rows:
     fam_email = (trow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
@@ -1977,11 +2133,13 @@ for _txn_id, (_store_item_display, _participant, _store_grade) in store_item_inf
     _buyer_matches_email = bool(_store_buyer_email_key) and (
         _store_buyer_email_key in email_to_kids or _store_buyer_email_key in email_to_seminar_kids
         or _store_buyer_email_key in email_to_yomtzofe_kids or _store_buyer_email_key in email_to_tetcamp_kids
-        or _store_buyer_email_key in email_to_winter_camp_kids or _store_buyer_email_key in email_to_shachbag_kids)
+        or _store_buyer_email_key in email_to_winter_camp_kids or _store_buyer_email_key in email_to_shachbag_kids
+        or _store_buyer_email_key in email_to_midyear_kids)
     _buyer_matches_name = bool(_store_buyer_name_key) and (
         _store_buyer_name_key in name_to_family_key or _store_buyer_name_key in name_to_seminar_family_key
         or _store_buyer_name_key in name_to_yomtzofe_family_key or _store_buyer_name_key in name_to_tetcamp_family_key
-        or _store_buyer_name_key in name_to_winter_camp_family_key or _store_buyer_name_key in name_to_shachbag_family_key)
+        or _store_buyer_name_key in name_to_winter_camp_family_key or _store_buyer_name_key in name_to_shachbag_family_key
+        or _store_buyer_name_key in name_to_midyear_family_key)
     if _buyer_matches_email or _buyer_matches_name:
         continue  # the BUYER is a known family, even though this specific participant isn't on any roster --
                   # per Michal, treat this as a match too (e.g. a younger/not-yet-registered sibling)
@@ -2079,6 +2237,7 @@ _FAMILY_ROSTERS = [  # (rows, child-name column, email columns, parent-name colu
     (seminar_roster_rows, "Participant Name", ("Parent 1 Email", "Parent 2 Email"), ("Parent 1 Contact Name", "Parent 2 Contact Name")),
     (yomtzofe_roster_rows, "Participant Name", ("Parent 1 Email", "Email"), ("Parent 1 Contact Name",)),
     (tetcamp_roster_rows, "Participant Name", ("Parent 1 Email", "Email"), ("Parent 1 Contact Name",)),
+    (midyear_roster_rows, "Participant Name", ("Parent 1 Email", "Email", "Parent 2 Email"), ("Parent 1 Contact Name", "Parent 2 Contact Name")),
     (winter_camp_roster_rows, "Participant Name", ("Parent 1 Email", "Email", "Parent 2 Email"), ("Parent 1 Contact Name", "Parent 2 Contact Name")),
     (shachbag_roster_rows, "Participant Name", ("Email",), ("Registered by Participant Name",)),
 ]
@@ -2200,6 +2359,24 @@ for _root, _rws in _rows_by_family(yomtzofe_roster_rows, "Participant Name").ite
         email_to_yomtzofe_kids[_e] = list(_labels)
         yomtzofe_family_fee[_e] = _total
 
+# Mid-Year Seminar -- same as Tet Camp just below (flat fee per participant).
+for _root, _rws in _rows_by_family(midyear_roster_rows, "Participant Name").items():
+    _labels = dedupe([_r["Participant Name"] + " (" + _r.get("Grade This Year", "") + ")" for _r in _rws])
+    _keys = dedupe([_norm_email(_r.get("Parent 1 Email", "")) or _norm_email(_r.get("Email", "")) for _r in _rws])
+    _total = MIDYEAR_SEMINAR_FEE * len(_rws)
+    _raw = sum(_midyear_family_raw_sum.get(_k, 0.0) for _k in _keys if _k)
+    _don = sum(_decompose_tiered_fee(_midyear_family_raw_sum.get(_k, 0.0),
+                                      MIDYEAR_SEMINAR_FEE * _midyear_family_kids_count.get(_k, 0))[1] for _k in _keys if _k)
+    _emails = _family_emails_by_root[_root]
+    _log_family_change("Mid-Year Seminar", _labels, [midyear_family_fee.get(_e) for _e in _emails], _total)
+    for _e in _emails:
+        email_to_midyear_kids[_e] = list(_labels)
+        midyear_family_fee[_e] = _total
+        if _don:
+            midyear_family_donation[_e] = (_don, _total, _raw)
+        else:
+            midyear_family_donation.pop(_e, None)
+
 # Tet Camp -- flat fee per participant; embedded donation decomposed per row key (as above) and summed.
 for _root, _rws in _rows_by_family(tetcamp_roster_rows, "Participant Name").items():
     _labels = dedupe([_r["Participant Name"] + " (" + _r.get("Grade This Year", "") + ")" for _r in _rws])
@@ -2304,13 +2481,16 @@ def _withdrawal_event_to_signup(event_raw):
         return WINTER_CAMP
     elif "shachbag" in event_raw:
         return SHACHBAG_CAMP
+    elif _is_midyear_text(event_raw):
+        return MIDYEAR_SEMINAR
     elif "seminar" in event_raw:
         return SEMINAR
     return None  # unrecognized (e.g. the literal placeholder "event") -- caller must resolve, not guess
 
-_ALL_WITHDRAWAL_SIGNUPS = [ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP]
+_ALL_WITHDRAWAL_SIGNUPS = [ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP, MIDYEAR_SEMINAR]
 _WITHDRAWAL_EVENT_LABEL = {ANNUAL: "Annual Membership", SEMINAR: "Opening Seminar", YOM_TZOFE: "Yom Tzofe",
-                            TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp"}
+                            TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp",
+                            MIDYEAR_SEMINAR: "Mid-Year Seminar"}
 
 def _resolve_ambiguous_withdrawal_signup(parent_name, refund_amt_expected, w_date):
     """Added Dec 2, 2026, per Michal: when the helper sheet's event column is unrecognized (see
@@ -2406,6 +2586,8 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
             lookup = email_to_yomtzofe_kids
         elif signup == TET_CAMP:
             lookup = email_to_tetcamp_kids
+        elif signup == MIDYEAR_SEMINAR:
+            lookup = email_to_midyear_kids
         elif signup == WINTER_CAMP:
             lookup = email_to_winter_camp_kids
         elif signup == SHACHBAG_CAMP:
@@ -2423,6 +2605,8 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
                 alias_map = name_to_yomtzofe_family_key
             elif signup == TET_CAMP:
                 alias_map = name_to_tetcamp_family_key
+            elif signup == MIDYEAR_SEMINAR:
+                alias_map = name_to_midyear_family_key
             elif signup == WINTER_CAMP:
                 alias_map = name_to_winter_camp_family_key
             elif signup == SHACHBAG_CAMP:
@@ -2536,6 +2720,30 @@ for _key, _pays in _winter_camp_pay_by_family.items():
 # (tetcamp_family_donation) -- added Nov 17, 2026, per Michal, same mechanism as the Seminar/Winter Camp blocks
 # above. No live case exists yet (all 3 current Tet Camp registrants show a clean $900), but this makes Tet
 # Camp ready the same way, instead of a future embedded donation here going undetected.
+_midyear_pay_by_family = defaultdict(list)  # lookup key -> [(datetime, txn_id, amount), ...]
+for _d, _row in _parsed_tx:
+    _txn_id = _row[8]
+    if _row[2] != MIDYEAR_SEMINAR:
+        continue
+    _lookup_key = resolved_email.get(_txn_id, _row[5])
+    if _lookup_key in midyear_family_donation:
+        _midyear_pay_by_family[_lookup_key].append((_d, _txn_id, _row[3]))
+
+for _key, _pays in _midyear_pay_by_family.items():
+    _donation_amt, _base_total, _raw_total = midyear_family_donation[_key]
+    _pays.sort(key=lambda p: p[0])
+    _running = sum(_amt for _d_unused, _txn_id_unused, _amt in _pays)
+    _latest_txn_id = _pays[-1][1]
+    donations_map[_latest_txn_id] = donations_map.get(_latest_txn_id, 0.0) + _donation_amt
+    _progress = ("fully paid" if _running >= _base_total
+                 else f"${_running:.2f} of the ${_base_total:.2f} base paid so far, still mid-installment-plan")
+    _my_dnote = (
+        f"Auto-detected Donation Add-on: this family's Mid-Year Seminar Roster Participant Fee(s) (${_raw_total:.2f}) "
+        f"bake in a ${_donation_amt:.0f} voluntary donation on top of the real ${_base_total:.2f} flat fee "
+        f"(see Read Me). Logged here regardless of remaining installments ({_progress}).")
+    donation_notes[_latest_txn_id] = ((donation_notes[_latest_txn_id] + " " + _my_dnote)
+                                       if donation_notes.get(_latest_txn_id) else _my_dnote)
+
 _tetcamp_pay_by_family = defaultdict(list)  # lookup key -> [(datetime, txn_id, amount), ...]
 for _d, _row in _parsed_tx:
     _txn_id = _row[8]
@@ -3259,8 +3467,8 @@ if payout_month_check:
 #      reconciliation -- Payments Hub's own report has no per-event breakdown, only daily aggregate batch/deposit
 #      totals, so this is the best available approximation of real bank dollars per event.
 # =========================================================================
-_EVENT_DISPLAY_PBE = {ANNUAL: "Annual Membership", SEMINAR: "Opening Seminar", YOM_TZOFE: "Yom Tzofe", TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp", STORE: "Tapuach Store"}
-_EVENT_ORDER_PBE = [ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP, STORE]
+_EVENT_DISPLAY_PBE = {ANNUAL: "Annual Membership", SEMINAR: "Opening Seminar", YOM_TZOFE: "Yom Tzofe", TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp", MIDYEAR_SEMINAR: "Mid-Year Seminar", STORE: "Tapuach Store"}
+_EVENT_ORDER_PBE = [ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP, MIDYEAR_SEMINAR, STORE]
 _PBE_SCOPE_START = _dt(2026, 8, 1).date()
 
 def _classify_desc_pbe(desc):
@@ -3277,6 +3485,8 @@ def _classify_desc_pbe(desc):
         return WINTER_CAMP
     if SHACHBAG_CAMP in d:
         return SHACHBAG_CAMP
+    if MIDYEAR_SEMINAR in d:
+        return MIDYEAR_SEMINAR
     return STORE
 
 # Settled $ per (event, settlement-month) from the Authorize.net report, Aug 2026 onward. Net of Authorize.net's
@@ -3405,13 +3615,14 @@ ws.row_dimensions[1].height = 110
 
 headers = ["Month", "Cumulative Settled -- Annual Membership", "Cumulative Settled -- Opening Seminar",
            "Cumulative Settled -- Yom Tzofe", "Cumulative Settled -- Tet Camp", "Cumulative Settled -- Winter Camp",
-           "Cumulative Settled -- Shachbag Camp", "Cumulative Settled -- Tapuach Store",
+           "Cumulative Settled -- Shachbag Camp", "Cumulative Settled -- Mid-Year Seminar",
+           "Cumulative Settled -- Tapuach Store",
            "Cumulative Settled -- Total (Authorize.net, net of refunds & ~2% fee)",
            "Cumulative Donations (subset of Settled totals above -- added Nov 19, 2026, per Michal)",
            "Cumulative Actual Bank Payout (Payments Hub month-to-date net deposits)", "Allocation Ratio (Payout / Settled)",
            "Est. Payout -- Annual Membership", "Est. Payout -- Opening Seminar", "Est. Payout -- Yom Tzofe",
            "Est. Payout -- Tet Camp", "Est. Payout -- Winter Camp", "Est. Payout -- Shachbag Camp",
-           "Est. Payout -- Tapuach Store",
+           "Est. Payout -- Mid-Year Seminar", "Est. Payout -- Tapuach Store",
            "Cumulative Chaperone costs / background checks (subset of the camp columns -- added Dec 11, 2026, per Michal)"]
 for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
@@ -3422,7 +3633,7 @@ for i, (_month_label, _cum_settled, _cum_settled_total, _cum_batch_val, _ratio, 
     vals = [
         _month_label,
         _cum_settled[ANNUAL], _cum_settled[SEMINAR], _cum_settled[YOM_TZOFE], _cum_settled[TET_CAMP], _cum_settled[WINTER_CAMP],
-        _cum_settled[SHACHBAG_CAMP], _cum_settled[STORE], _cum_settled_total,
+        _cum_settled[SHACHBAG_CAMP], _cum_settled[MIDYEAR_SEMINAR], _cum_settled[STORE], _cum_settled_total,
         _cum_donations,
         _cum_batch_val,
         _ratio if _ratio is not None else "--",
@@ -3432,15 +3643,17 @@ for i, (_month_label, _cum_settled, _cum_settled_total, _cum_batch_val, _ratio, 
         _est[TET_CAMP] if _est[TET_CAMP] is not None else "--",
         _est[WINTER_CAMP] if _est[WINTER_CAMP] is not None else "--",
         _est[SHACHBAG_CAMP] if _est[SHACHBAG_CAMP] is not None else "--",
+        _est[MIDYEAR_SEMINAR] if _est[MIDYEAR_SEMINAR] is not None else "--",
         _est[STORE] if _est[STORE] is not None else "--",
         _cum_chaperone,
     ]
     body_row(ws, rownum, vals, len(vals), start_col=1)
-    for col in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20):
+    # Columns moved right on Dec 17, 2026 when Mid-Year Seminar was added (one Settled and one Est. Payout column).
+    for col in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22):
         c = ws.cell(row=rownum, column=col)
         if isinstance(c.value, (int, float)):
             c.number_format = CURRENCY
-    _rc = ws.cell(row=rownum, column=12)
+    _rc = ws.cell(row=rownum, column=13)
     if isinstance(_rc.value, (int, float)):
         _rc.number_format = '0.0%'
 
@@ -3451,7 +3664,7 @@ if not pbe_rows:
     last_row = 3
 
 ws.freeze_panes = "A3"
-ws.auto_filter.ref = f"A2:T{max(last_row, 2)}"
+ws.auto_filter.ref = f"A2:V{max(last_row, 2)}"
 
 # --- Month-over-month breakdown (added Sep 11, 2026, per Michal) --------------------------------------------
 # Same underlying event classification/scope as the cumulative table above, but TRANSPOSED (one column per
@@ -3478,6 +3691,7 @@ if pbe_rows:
         ("Tet Camp", lambda _mk: _settled_by_event_month.get((TET_CAMP, _mk), 0.0)),
         ("Winter Camp", lambda _mk: _settled_by_event_month.get((WINTER_CAMP, _mk), 0.0)),
         ("Shachbag Camp", lambda _mk: _settled_by_event_month.get((SHACHBAG_CAMP, _mk), 0.0)),
+        ("Mid-Year Seminar", lambda _mk: _settled_by_event_month.get((MIDYEAR_SEMINAR, _mk), 0.0)),
         ("Tapuach Store", lambda _mk: _settled_by_event_month.get((STORE, _mk), 0.0)),
         ("Total Settled", lambda _mk: sum(_settled_by_event_month.get((_e, _mk), 0.0) for _e in _EVENT_ORDER_PBE)),
         ("Donations (subset of Total Settled above -- added Nov 19, 2026, per Michal)",
@@ -3500,7 +3714,7 @@ if pbe_rows:
 else:
     mom_last_row = last_row
 
-autofit(ws, [26, 16] + [20] * max(len(_pbe_sorted_months), 18))
+autofit(ws, [26, 16] + [20] * max(len(_pbe_sorted_months), 20))
 
 wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 print("payout-by-event months:", len(pbe_rows), "| month-over-month table rows:", (mom_last_row - (last_row + 3)) if pbe_rows else 0)
@@ -3677,6 +3891,13 @@ def tetcamp_note(email, paid_note_suffix=""):
     return (f"Tet Camp Roster confirms {', '.join(kids)} -- flat ${TET_CAMP_FEE:.0f}/participant totals "
             f"${total:.2f}.") + paid_note_suffix
 
+def midyear_note(email, paid_note_suffix=""):
+    key = email.lower()
+    kids = dedupe(email_to_midyear_kids.get(key, []))
+    total = midyear_family_fee.get(key)
+    return (f"Mid-Year Seminar Roster confirms {', '.join(kids)} -- flat ${MIDYEAR_SEMINAR_FEE:.0f}/participant totals "
+            f"${total:.2f}.") + paid_note_suffix
+
 def winter_camp_note(email, paid_note_suffix=""):
     key = email.lower()
     kids = dedupe(email_to_winter_camp_kids.get(key, []))
@@ -3741,7 +3962,8 @@ def _family_key_for_name_any_roster(name_key, kids_lookup):
     THIS event's roster is looked up on every other roster too, and resolved to whichever of that family's
     emails has children registered for this event."""
     for _m in (name_to_family_key, name_to_seminar_family_key, name_to_yomtzofe_family_key,
-               name_to_tetcamp_family_key, name_to_winter_camp_family_key, name_to_shachbag_family_key):
+               name_to_tetcamp_family_key, name_to_winter_camp_family_key, name_to_shachbag_family_key,
+               name_to_midyear_family_key):
         _e = _m.get(name_key)
         if not _e:
             continue
@@ -3773,6 +3995,11 @@ def _resolve_scholarship_family(name, event):
         if not email:
             return None, [], None
         return email, dedupe(email_to_tetcamp_kids.get(email, [])), tetcamp_family_fee.get(email)
+    elif event == MIDYEAR_SEMINAR:
+        email = name_to_midyear_family_key.get(name_key) or _family_key_for_name_any_roster(name_key, email_to_midyear_kids)
+        if not email:
+            return None, [], None
+        return email, dedupe(email_to_midyear_kids.get(email, [])), midyear_family_fee.get(email)
     elif event == WINTER_CAMP:
         # Added Nov 11, 2026, per Michal -- Winter Camp scholarships work the same way, against the Winter Camp
         # Roster/family-fee lookups (currently empty until the registration sheet exists -- see Read Me). The
@@ -3812,6 +4039,8 @@ def _family_alias_emails(kids, event):
         # Added Nov 3, 2026, per Michal -- same one-parent-email-column shape as Yom Tzofe (currently empty
         # until the Tet Camp registration sheet exists -- see Read Me).
         rows, name_col, email_cols = tetcamp_roster_rows, "Participant Name", ("Parent 1 Email", "Email")
+    elif event == MIDYEAR_SEMINAR:
+        rows, name_col, email_cols = midyear_roster_rows, "Participant Name", ("Parent 1 Email", "Email")
     elif event == WINTER_CAMP:
         # Added Nov 11, 2026, per Michal -- same one-parent-email-column shape as Yom Tzofe/Tet Camp (currently
         # empty until the Winter Camp registration sheet exists -- see Read Me).
@@ -3846,6 +4075,10 @@ for srow in scholarship_rows:
     _evt_raw = srow["Event"].strip().lower()
     if _evt_raw.startswith("annual"):
         event = ANNUAL
+    elif _is_midyear_text(_evt_raw):
+        # Added Dec 17, 2026: must come before the final "else -> Opening Seminar" fallback, or a "Mid-Year
+        # Seminar" section on the Scholarships sheet would be read as Opening Seminar scholarships.
+        event = MIDYEAR_SEMINAR
     elif "yom tzofe" in _evt_raw or "yomtzofe" in _evt_raw:
         event = YOM_TZOFE
     elif "tet camp" in _evt_raw or "tetcamp" in _evt_raw:
@@ -3873,7 +4106,7 @@ for srow in scholarship_rows:
             # skip this row entirely rather than implying a missing registration.
             continue
         # Oct 5, 2026: name the specific roster this event actually checks, now that there are three of them.
-        _roster_name = {ANNUAL: "Roster", SEMINAR: "Seminar Roster", YOM_TZOFE: "Yom Tzofe Roster", TET_CAMP: "Tet Camp Roster", WINTER_CAMP: "Winter Camp Roster", SHACHBAG_CAMP: "Shachbag Camp Roster"}[event]
+        _roster_name = {ANNUAL: "Roster", SEMINAR: "Seminar Roster", YOM_TZOFE: "Yom Tzofe Roster", TET_CAMP: "Tet Camp Roster", WINTER_CAMP: "Winter Camp Roster", SHACHBAG_CAMP: "Shachbag Camp Roster", MIDYEAR_SEMINAR: "Mid-Year Seminar Roster"}[event]
         hint = SCHOLARSHIP_NAME_HINTS.get(name.lower(), f"No matching parent name found on the {_roster_name} for this event -- likely just hasn't registered a kid yet.")
         disc_label_unmatched = disc_raw if disc_raw else "(not entered)"
         scholarships.append({"name": name, "event": event, "disc_label": disc_label_unmatched, "kids": "", "n_kids": None,
@@ -4000,6 +4233,9 @@ def _resolve_withdrawal_family(parent_name, signup):
     elif signup == TET_CAMP:
         email = name_to_tetcamp_family_key.get(name_key)
         kids = dedupe(email_to_tetcamp_kids.get(email, [])) if email else []
+    elif signup == MIDYEAR_SEMINAR:
+        email = name_to_midyear_family_key.get(name_key)
+        kids = dedupe(email_to_midyear_kids.get(email, [])) if email else []
     elif signup == WINTER_CAMP:
         email = name_to_winter_camp_family_key.get(name_key)
         kids = dedupe(email_to_winter_camp_kids.get(email, [])) if email else []
@@ -4035,7 +4271,7 @@ def _find_matching_withdrawal_credits(email, signup, w_date):
             out.append(row)
     return out
 
-_ROSTER_LABEL = {ANNUAL: "Roster", SEMINAR: "Seminar Roster", YOM_TZOFE: "Yom Tzofe Roster", TET_CAMP: "Tet Camp Roster", WINTER_CAMP: "Winter Camp Roster", SHACHBAG_CAMP: "Shachbag Camp Roster"}
+_ROSTER_LABEL = {ANNUAL: "Roster", SEMINAR: "Seminar Roster", YOM_TZOFE: "Yom Tzofe Roster", TET_CAMP: "Tet Camp Roster", WINTER_CAMP: "Winter Camp Roster", SHACHBAG_CAMP: "Shachbag Camp Roster", MIDYEAR_SEMINAR: "Mid-Year Seminar Roster"}
 
 # Pass 1 -- parse every raw row once and resolve its family, so rows can be grouped by (email, signup) before
 # any credit-matching happens. The grouping matters because a family can log MORE THAN ONE withdrawing
@@ -4380,6 +4616,10 @@ for row in tx_rows:
         exp = winter_camp_family_fee.get(lookup_email)
         expected_map[key] = ((exp, winter_camp_note(lookup_email)) if exp else
                               (None, "No matching entry on the Winter Camp Roster tab for this email -- please confirm the agreed total."))
+    elif signup == MIDYEAR_SEMINAR:
+        exp = midyear_family_fee.get(lookup_email)
+        expected_map[key] = ((exp, midyear_note(lookup_email)) if exp else
+                              (None, "No matching entry on the Mid-Year Seminar Roster tab for this email -- please confirm the agreed total."))
     else:  # SHACHBAG_CAMP
         exp = shachbag_family_fee.get(lookup_email)
         expected_map[key] = ((exp, shachbag_note(lookup_email)) if exp else
@@ -4574,6 +4814,55 @@ for trow in tetcamp_roster_rows:
     expected_map[(key, TET_CAMP)] = (exp, note)
     n_no_payment_tetcamp += 1
 print("tet camp signups added with no payment yet:", n_no_payment_tetcamp)
+
+# Same "registered but not yet paid" backfill for the Mid-Year Seminar (added Dec 17, 2026) -- Tet Camp's, renamed.
+_midyear_family_earliest_reg = {}
+for mrow in midyear_roster_rows:
+    key = (mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+           or mrow.get("Email", "").strip().lower().replace("\\_", "_"))
+    if not key:
+        continue
+    try:
+        reg_dt = datetime.strptime(mrow["Registration Date"], "%Y-%m-%d %H:%M")
+    except (ValueError, KeyError):
+        continue
+    if key not in _midyear_family_earliest_reg or reg_dt < _midyear_family_earliest_reg[key]:
+        _midyear_family_earliest_reg[key] = reg_dt
+
+n_no_payment_midyear = 0
+seen_midyear_family = set()
+for mrow in midyear_roster_rows:
+    p1 = mrow.get("Parent 1 Email", "").strip().lower().replace("\\_", "_")
+    pe = mrow.get("Email", "").strip().lower().replace("\\_", "_")
+    key = p1 or pe
+    if not key or key in seen_midyear_family:
+        continue
+    seen_midyear_family.add(key)
+    kids = dedupe(email_to_midyear_kids.get(key, []))
+    if (_family_seen(key, MIDYEAR_SEMINAR) or (key, MIDYEAR_SEMINAR) in seen or (p1 and (p1, MIDYEAR_SEMINAR) in seen) or (pe and (pe, MIDYEAR_SEMINAR) in seen)
+            or (kids and all(k in paid_children_by_signup[MIDYEAR_SEMINAR] for k in kids))):
+        continue  # already has at least one payment logged
+    seen.add((key, MIDYEAR_SEMINAR))
+    payer_name = mrow.get("Parent 1 Contact Name") or mrow["Participant Name"]
+    combos.append({"name": payer_name, "email": key, "signup": MIDYEAR_SEMINAR, "matched": "; ".join(kids)})
+    reg_dt = _midyear_family_earliest_reg.get(key)
+    hours_ago = (BUILD_DATE - reg_dt).total_seconds() / 3600 if reg_dt else None
+    if hours_ago is not None and hours_ago <= 24:
+        recency = (f"Registered {reg_dt:%b %d, %I:%M %p} -- only {hours_ago:.0f} hours ago, so this may just be the normal "
+                   f"overnight gap before payment processes, not a real non-payment.")
+    elif reg_dt:
+        recency = f"Registered {reg_dt:%b %d, %I:%M %p} -- {hours_ago/24:.1f} days ago with nothing paid, so probably worth a nudge."
+    else:
+        recency = "Registration date unavailable."
+    if (key, MIDYEAR_SEMINAR) in scholarship_expected:
+        exp, sch_note = scholarship_expected[(key, MIDYEAR_SEMINAR)]
+        note = f"{sch_note} No payment logged yet. {recency}"
+    else:
+        exp = midyear_family_fee.get(key)
+        note = f"Registered on the Mid-Year Seminar Roster ({'; '.join(kids)}, ${exp:.2f}) but no payment logged yet. {recency}"
+    expected_map[(key, MIDYEAR_SEMINAR)] = (exp, note)
+    n_no_payment_midyear += 1
+print("mid-year seminar signups added with no payment yet:", n_no_payment_midyear)
 
 # Same "registered but not yet paid" backfill, for Winter Camp -- added Nov 11, 2026. Identical shape to the
 # Tet Camp version just above (one parent-email column, falling back to the registrant's own Email) -- the only
@@ -4903,12 +5192,12 @@ for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
 style_header(ws, 2, len(headers), start_col=1)
 
-EVENT_LABEL = {ANNUAL: "Annual Membership", SEMINAR: "Opening Seminar", YOM_TZOFE: "Yom Tzofe", TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp", STORE: "Tapuach Store checkout"}
+EVENT_LABEL = {ANNUAL: "Annual Membership", SEMINAR: "Opening Seminar", YOM_TZOFE: "Yom Tzofe", TET_CAMP: "Tet Camp", WINTER_CAMP: "Winter Camp", SHACHBAG_CAMP: "Shachbag Camp", MIDYEAR_SEMINAR: "Mid-Year Seminar", STORE: "Tapuach Store checkout"}
 
 # Sort each event section so registered/utilized families are grouped together first, with anything carrying a
 # Notes comment (not yet registered, price unclear) pushed to the end of that section (Michal, Aug 28, 2026) --
 # a stable sort, so the original relative order within each of those two groups is otherwise unchanged.
-_event_order = {ANNUAL: 0, SEMINAR: 1, YOM_TZOFE: 2, TET_CAMP: 3, WINTER_CAMP: 4, SHACHBAG_CAMP: 5}
+_event_order = {ANNUAL: 0, SEMINAR: 1, YOM_TZOFE: 2, TET_CAMP: 3, WINTER_CAMP: 4, SHACHBAG_CAMP: 5, MIDYEAR_SEMINAR: 6}
 scholarships.sort(key=lambda s: (_event_order[s["event"]], s["status"] != "Registered"))
 
 for i, s in enumerate(scholarships):
@@ -4931,14 +5220,14 @@ ws.auto_filter.ref = f"A2:I{last_data_row}"
 trow = last_data_row + 2
 ws.cell(row=trow, column=1, value="Totals").font = SECTION_FONT
 trow += 1
-for event in (ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP):
+for event in (ANNUAL, SEMINAR, YOM_TZOFE, TET_CAMP, WINTER_CAMP, SHACHBAG_CAMP, MIDYEAR_SEMINAR):
     matched = [s for s in scholarships if s["event"] == event and s["status"] == "Registered"]
     n_fam = len(matched)
     n_kids = sum(s["n_kids"] for s in matched)
     total_sch = sum(s["scholarship_amt"] for s in matched)
     total_owed = sum(s["owes"] for s in matched)
     label = ws.cell(row=trow, column=1,
-                     value=f"{EVENT_LABEL[event]} -- {n_fam} scholarship family{'y' if n_fam == 1 else 'ies'}, {n_kids} kid(s)")
+                     value=f"{EVENT_LABEL[event]} -- {n_fam} scholarship famil{'y' if n_fam == 1 else 'ies'}, {n_kids} kid(s)")
     label.font = BOLD_FONT
     ws.cell(row=trow, column=6, value="Scholarship $ granted ->").font = BODY_FONT
     ws.cell(row=trow, column=7, value=total_sch).number_format = CURRENCY
@@ -5596,14 +5885,18 @@ stat_box(ws, 32, "Shachbag Camp -- collected so far (original)",
          _collected_formula(SHACHBAG_CAMP, "D"), CURRENCY)
 stat_box(ws, 33, "Shachbag Camp -- after fee",
          _collected_formula(SHACHBAG_CAMP, "P"), CURRENCY)
-stat_box(ws, 34, "Tapuach Store -- collected so far (see Store Purchases tab, original)",
+stat_box(ws, 34, "Mid-Year Seminar -- collected so far (original)",
+         _collected_formula(MIDYEAR_SEMINAR, "D"), CURRENCY)
+stat_box(ws, 35, "Mid-Year Seminar -- after fee",
+         _collected_formula(MIDYEAR_SEMINAR, "P"), CURRENCY)
+stat_box(ws, 36, "Tapuach Store -- collected so far (see Store Purchases tab, original)",
          f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{STORE}",Transactions!$D$3:$D${TX_LAST_ROW})', CURRENCY)
-stat_box(ws, 35, "Tapuach Store -- after fee",
+stat_box(ws, 37, "Tapuach Store -- after fee",
          f'=SUMIF(Transactions!$C$3:$C${TX_LAST_ROW},"{STORE}",Transactions!$P$3:$P${TX_LAST_ROW})', CURRENCY)
 # Added Dec 11, 2026, per Michal: parents' chaperone costs / background checks, shown "like donations" -- a
 # subset already counted inside the camp lines above (and in Total collected), not extra money. Rows below this
 # one shifted +1 to make room.
-stat_box(ws, 36, "Of which, chaperone costs / background checks (already counted in the camp lines above)",
+stat_box(ws, 38, "Of which, chaperone costs / background checks (already counted in the camp lines above)",
          "=" + "+".join(_sumif_c(_lbl, "D") for _lbl in CHAPERONE_LABEL.values()), CURRENCY)
 
 # Added Oct 15, 2026, per Michal ("can you add the refunds to the dashboard"). Row 38 is the authoritative total --
@@ -5616,17 +5909,18 @@ stat_box(ws, 36, "Of which, chaperone costs / background checks (already counted
 # is just a count, for a quick sense of volume. (Rows shifted +2 on Nov 3, 2026 to make room for the new Tet Camp
 # stat boxes above, +2 again on Nov 11, 2026 for Winter Camp, and +2 again on Nov 18, 2026 for Shachbag Camp.
 # Shifted +1 more on Dec 11, 2026 for the chaperone line -- the row numbers in this comment are the old ones;
-# the refunds section now sits on rows 38-41 and the note on row 43.)
-ws["B38"] = "Refunds (Authorize.net credits)"
-ws["B38"].font = SECTION_FONT
-stat_box(ws, 39, "Total refunded to date (all Authorize.net credits on Transactions)",
+# the refunds section now sits on rows 38-41 and the note on row 43. Shifted +2 more on Dec 17, 2026 for the
+# Mid-Year Seminar lines: Store 36-37, chaperone line 38, refunds 40-43, note 45.)
+ws["B40"] = "Refunds (Authorize.net credits)"
+ws["B40"].font = SECTION_FONT
+stat_box(ws, 41, "Total refunded to date (all Authorize.net credits on Transactions)",
          f'=-SUMIF(Transactions!$D$3:$D${TX_LAST_ROW},"<0")', CURRENCY)
-stat_box(ws, 40, "Of which, confirmed via a logged withdrawal (see Withdrawals tab)",
+stat_box(ws, 42, "Of which, confirmed via a logged withdrawal (see Withdrawals tab)",
          f'=SUM(Withdrawals!$H$3:$H${WITHDRAWALS_LAST_ROW})', CURRENCY)
-stat_box(ws, 41, "Refund (credit) transactions logged",
+stat_box(ws, 43, "Refund (credit) transactions logged",
          f'=COUNTIF(Transactions!$D$3:$D${TX_LAST_ROW},"<0")', "0")
 
-ws["B43"] = ("Note: the $1.00 verification charge from Aug 10 is included in \"Total collected\" (it's negligible) but excluded from "
+ws["B45"] = ("Note: the $1.00 verification charge from Aug 10 is included in \"Total collected\" (it's negligible) but excluded from "
              "the by-signup-type totals' underlying pricing assumptions. \"Total collected\" and the by-signup-type totals include "
              "Donation Add-ons; Signups' Total Paid and this Dashboard's Total expected/outstanding do not. Tapuach Store purchases are "
              "included in \"Total collected\" but not in Total expected/outstanding, since they're not a signup fee. The same goes for "
@@ -5640,16 +5934,16 @@ ws["B43"] = ("Note: the $1.00 verification charge from Aug 10 is included in \"T
              "reason the Payouts and Payout by Event tabs now subtract that day's refunds from Payments Hub's gross \"Total Batch "
              "Volume\" before comparing it to Authorize.net's settled totals, which are already net of refunds -- see those tabs' own "
              "notes. See Read Me for details.")
-ws["B43"].font = SUB_FONT
-ws["B43"].alignment = Alignment(wrap_text=True)
-ws.merge_cells("B43:F46")
-ws.row_dimensions[43].height = 110
+ws["B45"].font = SUB_FONT
+ws["B45"].alignment = Alignment(wrap_text=True)
+ws.merge_cells("B45:F48")
+ws.row_dimensions[45].height = 110
 
 autofit(ws, [3, 55, 3, 3, 16])
 ws.sheet_view.showGridLines = False
 
 # Reorder sheets: Read Me, Dashboard, Signups, Transactions, Roster, Price Reference
-order = ["Read Me", "Dashboard", "Signups", "Scholarships", "Withdrawals", "Donations", "Store Purchases", "Transactions", "Reconciliation", "Payouts", "Payout by Event", "Venmo", "Roster", "Seminar Roster", "Yom Tzofe Roster", "Tet Camp Roster", "Winter Camp Roster", "Shachbag Camp Roster", "Price Reference"]
+order = ["Read Me", "Dashboard", "Signups", "Scholarships", "Withdrawals", "Donations", "Store Purchases", "Transactions", "Reconciliation", "Payouts", "Payout by Event", "Venmo", "Roster", "Seminar Roster", "Yom Tzofe Roster", "Tet Camp Roster", "Winter Camp Roster", "Shachbag Camp Roster", "Mid-Year Seminar Roster", "Price Reference"]
 wb._sheets = [wb[name] for name in order]
 wb.active = 0
 
