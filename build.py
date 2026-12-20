@@ -491,6 +491,14 @@ lines = [
      "before the plain word \"seminar\", which still means the Opening Seminar. Adding its two lines moved the "
      "Dashboard's Store, chaperone and refund lines down two rows, and its two columns moved Payout by Event's later "
      "columns right.", "body"),
+    ("Added Dec 20, 2026, per Michal: EVENTS THAT HAVE ALREADY TAKEN PLACE KEEP A FIXED ROSTER. The registration "
+     "sheets are live, so a family that leaves later can disappear from the list of an event they already attended. "
+     "Once an event is over its list is saved as a file in the Drive backup folder and used from then on instead of "
+     "the live sheet; the roster tab's first line starts with \"FIXED ROSTER\" when that is the case. A later "
+     "withdrawal therefore never changes a past event's roster, payments or totals. The Opening Seminar has worked "
+     "this way since Sep 4, 2026. Also added the same day: a payment made on a card in another person's name is "
+     "tied to a withdrawal through the family email on any roster (Asaf Brav's Annual Membership was paid and "
+     "refunded on Yingjin Gan's card; the withdrawal is logged under Omer Brav).", "body"),
 ]
 r = 5
 for text, kind in lines:
@@ -720,6 +728,39 @@ print("roster rows written:", len(roster_rows))
 wb.save("/home/claude/tapuach_report/scaffold.xlsx")
 
 # =========================================================================
+# FIXED ROSTERS FOR EVENTS THAT HAVE ALREADY TAKEN PLACE (added Dec 20, 2026, per Michal: "all the events that
+# passed should have a fixed roster, if someone later on requested to withdraw that shouldn't change any past
+# event"). The registration sheets are live feeds: when a family leaves the shevet and is taken off the system,
+# their kids can disappear from the sheets of events they already attended and paid for, which would turn those
+# old payments into "no roster match" rows and change that event's totals after the fact. The Opening Seminar
+# has been a frozen file since Sep 4, 2026 (data/seminar_refresh.csv, restored from the Drive backup). The other
+# events work like this: once an event is over, a copy of its registration list is saved as a file in the Drive
+# backup folder and listed in extra_pulls.json with "out" set to data/<event>_fixed.csv (the daily run's STEP 1f
+# downloads every file on that list). When that file is there, this script uses it INSTEAD of the live pull
+# (<event>_refresh.csv) for that event, and the roster tab says so in its first line. No file = the live pull,
+# as before. To correct a fixed roster, edit the file in Drive (or drop it from extra_pulls.json to go back to live).
+# =========================================================================
+FIXED_ROSTERS_IN_USE = {}  # live file name -> fixed file name actually used this run
+
+def _roster_csv(live_name):
+    """Path of the roster file to read for an event: its fixed copy when one has been pulled and looks like a
+    roster (has a Participant Name column and at least one row), otherwise the live pull."""
+    live = os.path.join(DATA_DIR, live_name)
+    fixed_name = live_name.replace("_refresh.csv", "_fixed.csv")
+    fixed = os.path.join(DATA_DIR, fixed_name)
+    if fixed_name != live_name and os.path.exists(fixed):
+        try:
+            with open(fixed, encoding="utf-8", errors="replace", newline="") as _f:
+                _rows = list(csv.DictReader(_f))
+            if _rows and "Participant Name" in _rows[0] and any((r.get("Participant Name") or "").strip() for r in _rows):
+                FIXED_ROSTERS_IN_USE[live_name] = fixed_name
+                return fixed
+            print(f"WARNING: fixed roster {fixed_name} is empty or has no Participant Name column -- using the live pull instead")
+        except Exception as _e:
+            print(f"WARNING: fixed roster {fixed_name} could not be read ({_e}) -- using the live pull instead")
+    return live
+
+# =========================================================================
 # SHEET 3b: Seminar Roster (snapshot) -- who's actually registered, and their exact fee
 # =========================================================================
 ws = wb.create_sheet("Seminar Roster")
@@ -859,7 +900,7 @@ for i, h in enumerate(headers):
     ws.cell(row=2, column=1+i, value=h)
 style_header(ws, 2, len(headers), start_col=1)
 
-with open(os.path.join(DATA_DIR, "yomtzofe_refresh.csv"), encoding="utf-8", errors="replace") as f:
+with open(_roster_csv("yomtzofe_refresh.csv"), encoding="utf-8", errors="replace") as f:
     reader = csv.DictReader(f)
     yomtzofe_roster_rows = list(reader)
 
@@ -918,7 +959,7 @@ for yrow in yomtzofe_roster_rows:
 # lookup starts working with no further code changes needed here.
 # =========================================================================
 ws = wb.create_sheet("Tet Camp Roster")
-_TETCAMP_CSV_PATH = os.path.join(DATA_DIR, "tetcamp_refresh.csv")
+_TETCAMP_CSV_PATH = _roster_csv("tetcamp_refresh.csv")
 if os.path.exists(_TETCAMP_CSV_PATH):
     with open(_TETCAMP_CSV_PATH) as f:
         reader = csv.DictReader(f)
@@ -1025,7 +1066,7 @@ for trow in tetcamp_roster_rows:
 # 81955466478; Michal Sheves, Dec 17, 2026, txn 81959594951): "Tapuach - Mid-Year Seminar 2026-27".
 # =========================================================================
 ws = wb.create_sheet("Mid-Year Seminar Roster")
-_MIDYEAR_CSV_PATH = os.path.join(DATA_DIR, "midyear_refresh.csv")
+_MIDYEAR_CSV_PATH = _roster_csv("midyear_refresh.csv")
 if os.path.exists(_MIDYEAR_CSV_PATH):
     with open(_MIDYEAR_CSV_PATH) as f:
         reader = csv.DictReader(f)
@@ -1121,7 +1162,7 @@ for mrow in midyear_roster_rows:
 # working with no further code changes needed here.
 # =========================================================================
 ws = wb.create_sheet("Winter Camp Roster")
-_WINTER_CAMP_CSV_PATH = os.path.join(DATA_DIR, "winter_camp_refresh.csv")
+_WINTER_CAMP_CSV_PATH = _roster_csv("winter_camp_refresh.csv")
 if os.path.exists(_WINTER_CAMP_CSV_PATH):
     with open(_WINTER_CAMP_CSV_PATH) as f:
         reader = csv.DictReader(f)
@@ -1290,7 +1331,7 @@ for wrow in winter_camp_roster_rows:
 # Participant Name" below) is the primary, not backup, path -- confirmed working for all 3 real transactions.
 # =========================================================================
 ws = wb.create_sheet("Shachbag Camp Roster")
-_SHACHBAG_CSV_PATH = os.path.join(DATA_DIR, "shachbag_refresh.csv")
+_SHACHBAG_CSV_PATH = _roster_csv("shachbag_refresh.csv")
 if os.path.exists(_SHACHBAG_CSV_PATH):
     with open(_SHACHBAG_CSV_PATH) as f:
         reader = csv.DictReader(f)
@@ -2532,6 +2573,30 @@ for _wr in withdrawal_rows_raw:
     else:
         withdrawn_name_signup.add((_w_parent.lower(), _w_signup))
 
+# Added Dec 20, 2026, per Michal (Brav / Gan): Asaf Brav's Annual Membership was paid, and later refunded, on a
+# card in the name of Yingjin Gan, while the withdrawal is logged under the parent, Omer Brav. With the family
+# off the Annual roster the two receipts showed "No roster match found" and the withdrawal showed "(no match)":
+# the payer NAME matched nothing. The receipts do carry Omer Brav's own email, and the Opening Seminar roster
+# still lists him with that email. So: for every parent named on the Withdrawals sheet, collect the family
+# emails that name carries on ANY roster (Annual or any event, fixed or live), and treat a payment from one of
+# those emails the same way as a payment under the parent's name -- both here (no false "no roster match" flag)
+# and in _resolve_withdrawal_family below. This needs no name alias and covers the next card-in-someone-else's-
+# name case as long as the family appears on some roster.
+def _withdrawal_parent_emails(parent_name):
+    _k = (parent_name or "").strip().lower()
+    _out = []
+    for _m in (name_to_family_key, name_to_seminar_family_key, name_to_yomtzofe_family_key, name_to_tetcamp_family_key,
+               name_to_winter_camp_family_key, name_to_shachbag_family_key, name_to_midyear_family_key):
+        _e = (_m.get(_k) or "").strip().lower()
+        if _e and "@" in _e and _e not in _out:
+            _out.append(_e)
+    return _out
+
+withdrawn_email_signup = set()  # (family email lower, signup)
+for (_w_parent_l, _w_s) in list(withdrawn_name_signup):
+    for _e in _withdrawal_parent_emails(_w_parent_l):
+        withdrawn_email_signup.add((_e, _w_s))
+
 notes_map = {
     "k.mijelshon@gmail.com|" + ANNUAL: "2 kids on file (Yuval Elena, Gal Irma) -- confirm whether this payment covers one or both.",
     "meitalyitzhak@gmail.com|" + STORE: ("Tapuach Store merchandise purchase ($30.00) -- unrelated to Annual/Seminar signup fees. Logged "
@@ -2636,7 +2701,7 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
         # can't be matched to anyone on the roster at all is a real problem worth flagging.
         if kids:
             flag = "OK"
-        elif (_payer_name_key, signup) in withdrawn_name_signup:
+        elif (_payer_name_key, signup) in withdrawn_name_signup or (email.strip().lower(), signup) in withdrawn_email_signup:
             # Added Oct 6, 2026 -- this family is logged on the Withdrawals helper sheet for this signup, so a
             # missing roster match here most likely means Michal already removed them from the live roster
             # sheet entirely, not a real data problem. See "Withdrawals, part 1" above.
@@ -4276,6 +4341,15 @@ def _resolve_withdrawal_family(parent_name, signup):
     if not email:
         email = _name_to_resolved_email_by_signup.get(signup, {}).get(name_key)
         kids = []
+    if not email:
+        # Added Dec 20, 2026 (Brav / Gan, see "Withdrawals, part 1"): the card was in someone else's name, so the
+        # payer-name fallback above finds nothing. Use an email this parent carries on any roster, provided that
+        # email really has payments under this signup.
+        for _e in _withdrawal_parent_emails(parent_name):
+            if any(_row[2] == signup and (resolved_email.get(_row[8], _row[5]) or "").strip().lower() == _e
+                   for _row in tx_rows):
+                email, kids = _e, []
+                break
     return email, kids
 
 def _find_matching_withdrawal_credits(email, signup, w_date):
@@ -5974,6 +6048,17 @@ ws.sheet_view.showGridLines = False
 order = ["Read Me", "Dashboard", "Signups", "Scholarships", "Withdrawals", "Donations", "Store Purchases", "Transactions", "Reconciliation", "Payouts", "Payout by Event", "Venmo", "Roster", "Seminar Roster", "Yom Tzofe Roster", "Tet Camp Roster", "Winter Camp Roster", "Shachbag Camp Roster", "Mid-Year Seminar Roster", "Price Reference"]
 wb._sheets = [wb[name] for name in order]
 wb.active = 0
+
+# Fixed rosters (see FIXED ROSTERS near the top): say so at the start of each such tab's first line.
+_FIXED_ROSTER_TABS = {"yomtzofe_refresh.csv": "Yom Tzofe Roster", "tetcamp_refresh.csv": "Tet Camp Roster",
+                      "midyear_refresh.csv": "Mid-Year Seminar Roster", "winter_camp_refresh.csv": "Winter Camp Roster",
+                      "shachbag_refresh.csv": "Shachbag Camp Roster"}
+for _live_name in FIXED_ROSTERS_IN_USE:
+    _tab = wb[_FIXED_ROSTER_TABS[_live_name]]
+    _tab["A1"] = ("FIXED ROSTER -- this event has already taken place, so its list is kept as it was and no longer "
+                  "follows the live registration sheet; a later withdrawal does not change it. " + str(_tab["A1"].value or ""))
+print("fixed rosters in use (events that have passed):",
+      ", ".join(_FIXED_ROSTER_TABS[n] for n in FIXED_ROSTERS_IN_USE) or "none")
 
 wb.save("/home/claude/tapuach_report/Tapuach_Payments_Tracker.xlsx")
 print("DONE")
