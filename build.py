@@ -476,7 +476,7 @@ lines = [
      "each and its money is split evenly. Added Dec 17, 2026, per Michal: when the tribute names no group, the "
      "donor is looked up on the rosters and Group(s) shows \"Not named -- suggested: ...\" with the group(s) their own "
      "children are in -- a suggestion only, not counted for any group until Michal confirms it (then it is recorded "
-     "in the donorperfect-group-confirmations.csv file and counts); a donor with no kids on the rosters shows \"Not recognized -- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
+     "in the \"Grade competition - group confirmations\" Google Sheet and counts); a donor with no kids on the rosters shows \"Not recognized -- check\". Because some group names are also first names (Carmel, Sela), a tribute to a child of that name "
      "would be counted for the group -- the Tribute Name column is there to check. The summary by group (donations, "
      "money, kids on the Annual Roster) sits to the right of the list on the Donations tab. DonorPerfect donations "
      "from before the competition are listed with no group and are not in the summary.", "body"),
@@ -5678,17 +5678,51 @@ def _dp_money(v):
 # donorperfect*.csv files (note the HYPHEN: the donations loader above only reads donorperfect_*.csv, with an
 # underscore, so this file is never mistaken for donations). No script change or git push is needed per
 # confirmation. Unlike the dated history files, this one file IS edited in place as confirmations are added.
+#
+# Changed Dec 22, 2026, per Michal: the Dec 22 daily run showed six donations she had already confirmed as
+# "suggested" again -- the confirmations file was sitting in Drive untouched, the run simply had not brought it
+# along. The confirmations now ALSO live in a Google Sheet, "Grade competition - group confirmations" (same six
+# columns), which is listed in extra_pulls.json and so is downloaded by its own id every run as
+# data/group_confirmations.csv. Both files are read and merged (the Sheet wins when both name the same donation).
+# A row may leave gmail_msg_id empty: it then applies to the donation with the same donor name and amount, so
+# Michal can type a confirmation into the Sheet herself. If NEITHER file is there, a WARNING line is printed,
+# so a run can no longer quietly fall back to suggestions.
 DP_CONFIRMATIONS_PATH = os.path.join(DATA_DIR, "donorperfect-group-confirmations.csv")
-_dp_confirm_rows = 0
-if os.path.exists(DP_CONFIRMATIONS_PATH):
-    with open(DP_CONFIRMATIONS_PATH, newline="", encoding="utf-8") as _f:
+DP_CONFIRMATIONS_SHEET_PATH = os.path.join(DATA_DIR, "group_confirmations.csv")
+DP_GROUP_CONFIRMED_BY_DONOR = {}  # (donor name lowercased, amount) -> groups, for rows with no gmail_msg_id
+
+def _dp_confirm_amount(v):
+    try:
+        return round(float(str(v or "").replace("$", "").replace(",", "").strip() or 0), 2)
+    except ValueError:
+        return 0.0
+
+_dp_confirm_rows, _dp_confirm_files = 0, []
+for _p in (DP_CONFIRMATIONS_PATH, DP_CONFIRMATIONS_SHEET_PATH):
+    if not os.path.exists(_p):
+        continue
+    _dp_confirm_files.append(os.path.basename(_p))
+    with open(_p, newline="", encoding="utf-8-sig", errors="replace") as _f:
         for _r in csv.DictReader(_f):
-            _mid = (_r.get("gmail_msg_id") or "").strip()
-            _gs = groups_in_tribute(_r.get("groups") or "")
-            if _mid and _gs:
+            _r = {(k or "").strip().lower(): (v or "") for k, v in _r.items()}
+            _gs = groups_in_tribute(_r.get("groups", ""))
+            if not _gs:
+                continue
+            _mid = _r.get("gmail_msg_id", "").strip()
+            _dn = " ".join(_r.get("donor", "").lower().split())
+            if _mid:
+                _dp_confirm_rows += 0 if _mid in DP_GROUP_CONFIRMED else 1
                 DP_GROUP_CONFIRMED[_mid] = _gs
-                _dp_confirm_rows += 1
-print("donorperfect group confirmations loaded:", _dp_confirm_rows)
+            elif _dn:
+                _k = (_dn, _dp_confirm_amount(_r.get("amount")))
+                _dp_confirm_rows += 0 if _k in DP_GROUP_CONFIRMED_BY_DONOR else 1
+                DP_GROUP_CONFIRMED_BY_DONOR[_k] = _gs
+print("donorperfect group confirmations loaded:", _dp_confirm_rows, "| from:", ", ".join(_dp_confirm_files) or "NO FILE")
+if not _dp_confirm_files:
+    print("WARNING: no group-confirmations file was found (data/group_confirmations.csv or "
+          "data/donorperfect-group-confirmations.csv). Donations Michal already confirmed will show as "
+          "\"suggested\" again and will NOT need her confirmation a second time -- say so in the daily message "
+          "instead of asking her again, and restore the file (STEP 0.4 / STEP 1f) and rebuild if possible.")
 
 competition_groups = {g[0]: {"n": 0, "amt": 0.0} for g in GRADE_GROUPS}
 competition_unrecognized = {"n": 0, "amt": 0.0}
@@ -5715,7 +5749,9 @@ for _r in donorperfect_rows:
     _group_note = ""
     if _in_competition:
         _groups = groups_in_tribute(_tribute)
-        _confirmed = [_g for _g in DP_GROUP_CONFIRMED.get((_r.get("gmail_msg_id") or "").strip(), []) if _g in competition_groups]
+        _confirmed_src = (DP_GROUP_CONFIRMED.get((_r.get("gmail_msg_id") or "").strip())
+                          or DP_GROUP_CONFIRMED_BY_DONOR.get((" ".join(_donor.lower().split()), round(_total, 2)), []))
+        _confirmed = [_g for _g in _confirmed_src if _g in competition_groups]
         if not _groups and _confirmed:
             _groups = [g[0] for g in GRADE_GROUPS if g[0] in _confirmed]
             _group_note = " Group not named in the tribute; confirmed by Michal."

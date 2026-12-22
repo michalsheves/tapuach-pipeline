@@ -1,5 +1,6 @@
 [
   {"title": "MidYear Seminar for Payments", "fileId": "1aZdAWGyTtORhX-AOAD-AH27Vvc9RLbbKNDDHdj-QiBk", "out": "midyear_refresh.csv"},
   {"title": "Yom Tzofe fixed roster (event over; CSV file in the backup folder)", "fileId": "12QUJIlnRvmpxHx8max7b11O3t_3K8gmd", "out": "yomtzofe_fixed.csv"},
-  {"title": "Winter Camp fixed roster (event over; CSV file in the backup folder)", "fileId": "1zQTjBH_DpliVa_nJB_TZqaHuj40Pj4_W", "out": "winter_camp_fixed.csv"}
+  {"title": "Winter Camp fixed roster (event over; CSV file in the backup folder)", "fileId": "1zQTjBH_DpliVa_nJB_TZqaHuj40Pj4_W", "out": "winter_camp_fixed.csv"},
+  {"title": "Grade competition - group confirmations", "fileId": "1pZnuE8ADtOzu1Z2vTHEQZXWaHqmZRgMyXQ4hvTl--nU", "out": "group_confirmations.csv"}
 ]
