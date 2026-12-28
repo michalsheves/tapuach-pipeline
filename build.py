@@ -5494,8 +5494,9 @@ GRADE_GROUPS = [
     ("Sela", "סלע", "9th", (9,), ("sela", "selah"), ("סלע",), ()),
     # "Ein Gedi" / עין גדי added Dec 28, 2026, per Michal: it is a Shachbag group, so a tribute that names it
     # counts for Shachbag (matched as a phrase, with or without the space or a hyphen).
-    ("Shachbag", "שכבג", "10th-12th", (10, 11, 12), ("shachbag", "shahbag", "shakhbag", "shichvag"),
-     ("שכבג",), ("שכבה בוגרת", "shichva bogeret", "shichvah bogeret",
+    # "Pisgah" / פסגה added the same day, per Michal: also a Shachbag group.
+    ("Shachbag", "שכבג", "10th-12th", (10, 11, 12), ("shachbag", "shahbag", "shakhbag", "shichvag", "pisgah", "pisga"),
+     ("שכבג", "פסגה"), ("שכבה בוגרת", "shichva bogeret", "shichvah bogeret",
                  "עין גדי", "עינגדי", "עיןגדי", "ein gedi", "eingedi", "en gedi", "engedi", "ein gedy", "eyn gedi")),
 ]
 _HEB_PREFIX_LETTERS = "לבהומשכ"
