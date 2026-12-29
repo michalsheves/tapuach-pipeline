@@ -2303,6 +2303,33 @@ for _wrow in winter_camp_roster_rows:  # the placeholder key a Winter Camp row g
     if _cn and _k.startswith("no-email:"):
         _fam_union(_cn, "e:" + _k)
 
+# Added Dec 29, 2026, per Michal (Bar Siman Tov): a brother and sister were registered for Winter Camp with two
+# different parent emails; what tied them into one family was the Annual roster, where both carried the same
+# emails. When the brother withdrew from the shevet and came off the Annual roster, that tie disappeared and the
+# family's one Winter Camp payment no longer covered both kids -- a later withdrawal changing a past event.
+# So children are ALSO joined when the same parent name (two words or more) is listed for them and they share
+# a surname, on any roster. Every join made this way is printed below so it can be checked.
+family_name_links = []  # (parent name, surname, children joined)
+_pn_surname_children = defaultdict(set)
+for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
+    for _r in _rows:
+        _cn = _child_node(_r, _ncol)
+        if not _cn:
+            continue
+        _surname = _cn[2:].split(",")[0].strip()
+        for _pc in _pcols:
+            _pn = _norm_name(_r.get(_pc, ""))
+            if _surname and len(_pn.split()) >= 2:
+                _pn_surname_children[(_pn, _surname)].add(_cn)
+for (_pn, _surname), _nodes in sorted(_pn_surname_children.items()):
+    if len({_fam_find(_n) for _n in _nodes}) > 1:
+        _nodes = sorted(_nodes)
+        for _n in _nodes[1:]:
+            _fam_union(_nodes[0], _n)
+        family_name_links.append((_pn, _surname, [_n[2:] for _n in _nodes]))
+print("families joined by a shared parent name + surname:", len(family_name_links),
+      ("| " + "; ".join(f"{_p}: {', '.join(_c)}" for _p, _s, _c in family_name_links)) if family_name_links else "")
+
 _parent_name_children = defaultdict(set)  # listed parent name -> child nodes of the rows it appears on
 for _rows, _ncol, _ecols, _pcols in _FAMILY_ROSTERS:
     for _r in _rows:
@@ -2596,6 +2623,32 @@ withdrawn_email_signup = set()  # (family email lower, signup)
 for (_w_parent_l, _w_s) in list(withdrawn_name_signup):
     for _e in _withdrawal_parent_emails(_w_parent_l):
         withdrawn_email_signup.add((_e, _w_s))
+
+# Added Dec 29, 2026, per Michal (Bar Siman Tov): the Withdrawals sheet named the parent "Efrat givaty", a
+# spelling that is on no roster and on no receipt ("Efrat Givati bar siman tov"), so neither the name nor the
+# parent-email lookup above found the family, and with the participant already off the Shachbag sheet the
+# Shachbag payment and its refund showed "No roster match found". The PARTICIPANT's name is the reliable
+# part of the row: look the child up on every roster (fixed ones included), take the family's emails, and use
+# those the same way.
+def _withdrawal_participant_emails(participant_name):
+    _words = sorted(_w for _w in re.split(r"[\s,]+", (participant_name or "").lower()) if _w)
+    if len(_words) < 2:
+        return []
+    _roots = set()
+    for _n in list(_fam_parent):
+        if _n.startswith("c:") and sorted(_w for _w in re.split(r"[\s,]+", _n[2:]) if _w) == _words:
+            _roots.add(_fam_find(_n))
+    if len(_roots) != 1:
+        return []  # not on any roster, or two different families have a child by that name -- don't guess
+    return sorted(_e for _e in _family_emails_by_root.get(next(iter(_roots)), ()) if "@" in _e and not _e.startswith("no-email:"))
+
+for _wr in withdrawal_rows_raw:
+    if not (_wr.get("parent name") or "").strip() or not (_wr.get("refund type") or "").strip():
+        continue
+    _w_signup = _withdrawal_event_to_signup(_wr.get("event"))
+    for _e in _withdrawal_participant_emails(_wr.get("participant name")):
+        for _s in ([_w_signup] if _w_signup is not None else _ALL_WITHDRAWAL_SIGNUPS):
+            withdrawn_email_signup.add((_e, _s))
 
 notes_map = {
     "k.mijelshon@gmail.com|" + ANNUAL: "2 kids on file (Yuval Elena, Gal Irma) -- confirm whether this payment covers one or both.",
@@ -4308,7 +4361,7 @@ for _txrow in tx_rows:
         _name_to_resolved_email_by_signup[_txrow[2]].setdefault(
             _payer_name_key, resolved_email.get(_txrow[8], _txrow[5].lower()))
 
-def _resolve_withdrawal_family(parent_name, signup):
+def _resolve_withdrawal_family(parent_name, signup, participant_name=""):
     """(email, kids) for a withdrawal row's parent name -- first tries the relevant CURRENT roster (same
     name_to_*_family_key lookup Scholarships uses above; `kids` here are the ones still on file, used only to
     flag a participant name that no longer matches). If that roster has nothing for this parent (the normal
@@ -4350,6 +4403,25 @@ def _resolve_withdrawal_family(parent_name, signup):
                    for _row in tx_rows):
                 email, kids = _e, []
                 break
+    if not email and participant_name:
+        # Added Dec 29, 2026 (Bar Siman Tov, see "Withdrawals, part 1"): the parent name is spelled in a way no
+        # roster or receipt has. Go by the participant: the family's emails, then the family's own payments
+        # under this signup; if they have not paid anything under it, the email this signup's roster knows.
+        _fam_emails = _withdrawal_participant_emails(participant_name)
+        _kid_map = {ANNUAL: email_to_kids, SEMINAR: email_to_seminar_kids, YOM_TZOFE: email_to_yomtzofe_kids,
+                    TET_CAMP: email_to_tetcamp_kids, MIDYEAR_SEMINAR: email_to_midyear_kids,
+                    WINTER_CAMP: email_to_winter_camp_kids, SHACHBAG_CAMP: email_to_shachbag_kids}.get(signup, {})
+        for _row in tx_rows:
+            if _row[2] != signup:
+                continue
+            _res = (resolved_email.get(_row[8], _row[5]) or "").strip().lower()
+            if _res in _fam_emails or (_row[5] or "").strip().lower() in _fam_emails:
+                email = _res
+                break
+        if not email:
+            email = next((_e for _e in _fam_emails if _kid_map.get(_e)), None)
+        if email:
+            kids = dedupe(_kid_map.get(email, []))
     return email, kids
 
 def _find_matching_withdrawal_credits(email, signup, w_date):
@@ -4423,7 +4495,7 @@ for _wr in withdrawal_rows_raw:
     if signup is None:
         ambiguous_event_raw = (_wr.get("event") or "").strip()
         signup, auto_resolved = _resolve_ambiguous_withdrawal_signup(parent_name, refund_amt_expected, w_date)
-    email, family_kids = _resolve_withdrawal_family(parent_name, signup)
+    email, family_kids = _resolve_withdrawal_family(parent_name, signup, participant_name)
     _parsed_withdrawals.append({
         "parent_name": parent_name, "participant_name": participant_name, "rtype_raw": rtype_raw,
         "signup": signup, "w_date": w_date, "updated_install_raw": updated_install_raw,
