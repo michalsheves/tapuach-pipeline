@@ -491,6 +491,12 @@ lines = [
      "before the plain word \"seminar\", which still means the Opening Seminar. Adding its two lines moved the "
      "Dashboard's Store, chaperone and refund lines down two rows, and its two columns moved Payout by Event's later "
      "columns right.", "body"),
+    ("Added Dec 29, 2026, per Michal: THE MID-YEAR SEMINAR HAS TWO PRICES, $145 subsidized and $330 full, per "
+     "participant, and the family picks one at checkout. The registration sheet has no price column, so the "
+     "choice is read from what the family paid: for N participants any total made of 145s and 330s counts as "
+     "paid in full, and the Signups note says how many are at each price. A family that registered but has not "
+     "paid is expected at $145 each until a payment shows otherwise. A payment above the subsidized total that is "
+     "not an exact mix of the two prices shows as \"Overpaid -- check\".", "body"),
     ("Added Dec 20, 2026, per Michal: EVENTS THAT HAVE ALREADY TAKEN PLACE KEEP A FIXED ROSTER. The registration "
      "sheets are live, so a family that leaves later can disappear from the list of an event they already attended. "
      "Once an event is over its list is saved as a file in the Drive backup folder and used from then on instead of "
@@ -683,11 +689,15 @@ ws["B70"].font = SECTION_FONT
 for i, h in enumerate(["Category", "Price"]):
     ws.cell(row=71, column=2+i, value=h)
 style_header(ws, 71, 2, start_col=2)
-body_row(ws, 72, ["Everyone (flat fee, no sibling discount)", 145], 2, start_col=2)
+body_row(ws, 72, ["Subsidized price, per participant (family's choice at checkout)", 145], 2, start_col=2)
 ws.cell(row=72, column=3).number_format = CURRENCY
-ws["B73"] = ("Flat $145 per participant for everyone, provided directly by Michal, Dec 17, 2026. Scholarships are supported "
-             "through a \"Mid-Year Seminar\" section on the Scholarships sheet.")
-ws["B73"].font = SUB_FONT
+body_row(ws, 73, ["Full price, per participant (family's choice at checkout)", 330], 2, start_col=2)
+ws.cell(row=73, column=3).number_format = CURRENCY
+ws["B74"] = ("$145 per participant given by Michal, Dec 17, 2026; the $330 full price added Dec 29, 2026. Either price is "
+             "valid for anyone and there is no sibling discount. The registration sheet does not record the choice, so "
+             "it is read from what the family paid; a family that has not paid yet is expected at $145. Scholarships "
+             "are supported through a \"Mid-Year Seminar\" section on the Scholarships sheet.")
+ws["B74"].font = SUB_FONT
 autofit(ws, [3, 34, 14, 12, 12, 12])
 ws.sheet_view.showGridLines = False
 
@@ -1074,11 +1084,19 @@ if os.path.exists(_MIDYEAR_CSV_PATH):
 else:
     midyear_roster_rows = []  # registration sheet not pulled yet
 
-MIDYEAR_SEMINAR_FEE = 145.0  # flat per-participant fee, everyone -- per Michal, Dec 17, 2026
+# Two prices, per Michal, Dec 29, 2026: $145 per participant is the SUBSIDIZED price, $330 the FULL price. The
+# family picks one at checkout; the registration sheet has no price column, so which one they picked is read
+# from what they paid (see "Mid-Year Seminar: which price did each family pick" after the Transactions loop).
+# A family that has registered but not paid yet is expected at the subsidized price until a payment shows
+# otherwise. MIDYEAR_SEMINAR_FEE stays the subsidized price everywhere it was the flat fee before.
+MIDYEAR_SEMINAR_FEE = 145.0       # subsidized price per participant (was the single flat fee from Dec 17, 2026)
+MIDYEAR_SEMINAR_FEE_FULL = 330.0  # full price per participant
 
 ws["A1"] = (f"Registrant snapshot -- from the \"Mid-Year Seminar for Payments\" sheet, pulled {TODAY_STR} (this report "
-            f"refreshes automatically every day). Flat fee is ${MIDYEAR_SEMINAR_FEE:.0f}/participant for everyone (no "
-            f"sibling discount) -- see Price Reference.")
+            f"refreshes automatically every day). Two prices per participant, the family's choice at checkout: "
+            f"${MIDYEAR_SEMINAR_FEE:.0f} subsidized or ${MIDYEAR_SEMINAR_FEE_FULL:.0f} full (no sibling discount). The Fee "
+            f"column shows the price read from what the family paid; before a payment it shows the subsidized price. "
+            f"See Price Reference.")
 ws["A1"].font = SUB_FONT
 ws.merge_cells("A1:F1")
 ws.row_dimensions[1].height = 28
@@ -2774,6 +2792,69 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
 # Dashboard total, even though it was correctly sitting right there on the Transactions tab itself. TX_LAST_ROW is
 # now computed from the actual row count every time this script runs, so it always covers every real row no matter
 # how large the season's transaction count grows -- no more manual bumping of a magic number.
+# =========================================================================
+# Mid-Year Seminar: which price did each family pick (added Dec 29, 2026, per Michal)
+# The family chooses $145 (subsidized) or $330 (full) per participant at checkout and nothing on the
+# registration sheet records the choice, so it is read from the money: for a family with N participants the
+# valid totals are N x 145 plus 185 for every participant at the full price. If what they have paid is exactly
+# one of those, that is their expected total (so both prices show as "Paid in full"). Nothing paid, or less than
+# N x 145: expected stays N x 145. Paid more than N x 145 but not an exact mix: expected is the highest valid
+# total below what they paid, so the row shows as "Overpaid -- check" instead of guessing.
+# =========================================================================
+midyear_price_note = {}  # family email -> sentence for the Signups note
+_my_paid_by_root = defaultdict(float)
+for _row in tx_rows:
+    if _row[2] == MIDYEAR_SEMINAR:
+        _res = _norm_email(resolved_email.get(_row[8], _row[5]))
+        if _res:
+            _my_paid_by_root[_fam_find("e:" + _res)] += float(_row[3] or 0)
+_my_done_roots = set()
+for _e0 in list(midyear_family_fee):
+    _root = _fam_find("e:" + _e0)
+    if _root in _my_done_roots:
+        continue
+    _my_done_roots.add(_root)
+    _n = len(dedupe(email_to_midyear_kids.get(_e0, [])))
+    if not _n:
+        continue
+    _paid = round(_my_paid_by_root.get(_root, 0.0), 2)
+    _step = MIDYEAR_SEMINAR_FEE_FULL - MIDYEAR_SEMINAR_FEE
+    _options = [(MIDYEAR_SEMINAR_FEE * _n + _step * _k, _k) for _k in range(_n + 1)]
+    _exact = [(_t, _k) for _t, _k in _options if abs(_t - _paid) < 0.01]
+    if _exact:
+        _total, _k_full = _exact[0]
+        _how = "read from the amount paid"
+    elif _paid <= MIDYEAR_SEMINAR_FEE * _n:
+        _total, _k_full = MIDYEAR_SEMINAR_FEE * _n, 0
+        _how = ("assumed until a payment shows otherwise" if _paid <= 0
+                else "assumed, since what was paid so far is below the subsidized total")
+    else:
+        _total, _k_full = max((_t, _k) for _t, _k in _options if _t <= _paid)
+        _how = (f"the ${_paid:,.2f} paid is not an exact mix of the two prices, so the nearest one below it is "
+                f"used -- please check")
+    _parts = []
+    if _n - _k_full:
+        _parts.append(f"{_n - _k_full} at the subsidized ${MIDYEAR_SEMINAR_FEE:.0f}")
+    if _k_full:
+        _parts.append(f"{_k_full} at the full ${MIDYEAR_SEMINAR_FEE_FULL:.0f}")
+    _sentence = f"{' + '.join(_parts)} = ${_total:,.2f} ({_how})"
+    for _e in (set(_family_emails_by_root.get(_root, ())) | {_e0}):
+        if _e in midyear_family_fee:
+            midyear_family_fee[_e] = _total
+            midyear_price_note[_e] = _sentence
+# Roster tab's Fee column: the price per participant when the whole family is at one price; text when it is a mix.
+_my_ws = wb["Mid-Year Seminar Roster"]
+for _i, _mrow in enumerate(midyear_roster_rows):
+    _k = _norm_email(_mrow.get("Parent 1 Email", "")) or _norm_email(_mrow.get("Email", ""))
+    _n = len(dedupe(email_to_midyear_kids.get(_k, [])))
+    _tot = midyear_family_fee.get(_k)
+    if _n and _tot is not None:
+        _per = round(_tot / _n, 2)
+        _my_ws.cell(row=3 + _i, column=3).value = (_per if _per in (MIDYEAR_SEMINAR_FEE, MIDYEAR_SEMINAR_FEE_FULL)
+                                                   else "mix of $145 and $330")
+print("mid-year seminar prices read from payments:",
+      "; ".join(sorted(set(midyear_price_note.values()))) or "no registrations yet")
+
 TX_LAST_ROW = 2 + len(tx_rows) + 20  # +20 matches the shaded "add new rows here" buffer below the data (Transactions tab)
 
 # Auto-detect and log Donation Add-ons for the embedded-donation Seminar families found above
@@ -4013,8 +4094,9 @@ def midyear_note(email, paid_note_suffix=""):
     key = email.lower()
     kids = dedupe(email_to_midyear_kids.get(key, []))
     total = midyear_family_fee.get(key)
-    return (f"Mid-Year Seminar Roster confirms {', '.join(kids)} -- flat ${MIDYEAR_SEMINAR_FEE:.0f}/participant totals "
-            f"${total:.2f}.") + paid_note_suffix
+    return (f"Mid-Year Seminar Roster confirms {', '.join(kids)} -- ${MIDYEAR_SEMINAR_FEE:.0f} subsidized or "
+            f"${MIDYEAR_SEMINAR_FEE_FULL:.0f} full per participant, the family's choice: "
+            f"{midyear_price_note.get(key) or f'${total:.2f}'}.") + paid_note_suffix
 
 def winter_camp_note(email, paid_note_suffix=""):
     key = email.lower()
