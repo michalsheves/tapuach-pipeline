@@ -2781,6 +2781,19 @@ for (date, time, signup, amount, name, email, card, invoice, txn_id) in transact
                                          f"roster -- no roster match is expected anymore; see the Withdrawals tab.")
         else:
             flag = "No roster match found"
+            # Added Dec 31, 2026, per Michal (Emily Friedman-Novak's Mid-Year Seminar payment): an event payment
+            # is matched against that EVENT's registration sheet, so a family that is on the Annual roster but
+            # whose child is not on the event's sheet yet shows "no roster match" -- which reads as if the family
+            # were unknown. Say what is actually missing. The flag stays, since it still needs a look.
+            if signup != ANNUAL and not alias_note:
+                _ann_key = email.strip().lower()
+                if not email_to_kids.get(_ann_key):
+                    _ann_key = name_to_family_key.get(_payer_name_key, "")
+                _ann_kids = dedupe(email_to_kids.get(_ann_key, [])) if _ann_key else []
+                if _ann_kids:
+                    alias_note = (f"This family is on the Annual roster ({'; '.join(_ann_kids)}), but none of them is on "
+                                  f"this event's registration sheet yet -- paid before the registration came through, "
+                                  f"or registered under a different name. It will match once the child appears there.")
     note = txn_notes.get(txn_id) or notes_map.get(email.lower() + "|" + signup, "") or alias_note
     tx_rows.append([date, time, signup, amount, name, email, card, invoice, txn_id, matched, flag, note])
 
